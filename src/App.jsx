@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
+import { createClient } from '@supabase/supabase-js';
 import {
   LayoutDashboard,
   Inbox,
@@ -6,36 +7,36 @@ import {
   PhoneCall,
   Workflow,
   ShieldCheck,
-  CheckCircle2,
-  Clock,
   AlertTriangle,
   Eye,
   EyeOff,
-  Lock,
-  Play,
-  ArrowRight,
   UserCheck,
   Sparkles,
-  RefreshCw,
   CheckSquare,
   Palette,
-  Sliders,
   Plus,
-  Building2,
-  Activity,
   Terminal,
   PhoneOff,
   FileCheck2,
-  X
+  X,
+  Database,
+  RefreshCw,
+  Wifi,
+  WifiOff,
+  Trash2
 } from 'lucide-react';
+
+// Optional: Hardcode your Supabase credentials here so every APK build connects automatically
+const DEFAULT_SUPABASE_URL = 'NEXT_PUBLIC_SUPABASE_URL=https://lqtujjntgavgadnbgfyj.supabase.co';
+const DEFAULT_SUPABASE_KEY = 'NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=sb_publishable_JNdRj7FV34qyEDkj4FDSqA_aUu-jRgu';
 
 const THEMES = {
   obsidian: {
-    name: 'Obsidian Indigo',
+    name: 'Obsidian Glass',
     bg: 'bg-slate-950',
-    surface: 'bg-slate-900',
-    surfaceAlt: 'bg-slate-950/70',
-    border: 'border-slate-800',
+    surface: 'bg-slate-900/90 backdrop-blur-md',
+    surfaceAlt: 'bg-slate-950/80',
+    border: 'border-slate-800/90',
     text: 'text-slate-100',
     muted: 'text-slate-400',
     accentBg: 'bg-indigo-600',
@@ -43,14 +44,13 @@ const THEMES = {
     accentText: 'text-indigo-400',
     accentSoft: 'bg-indigo-500/15 border-indigo-500/30 text-indigo-300',
     badge: 'bg-indigo-600 text-white',
-    isLight: false,
   },
   emerald: {
     name: 'Cyber Emerald',
     bg: 'bg-zinc-950',
-    surface: 'bg-zinc-900',
-    surfaceAlt: 'bg-zinc-950/70',
-    border: 'border-zinc-800',
+    surface: 'bg-zinc-900/90 backdrop-blur-md',
+    surfaceAlt: 'bg-zinc-950/80',
+    border: 'border-zinc-800/90',
     text: 'text-zinc-100',
     muted: 'text-zinc-400',
     accentBg: 'bg-emerald-600',
@@ -58,10 +58,23 @@ const THEMES = {
     accentText: 'text-emerald-400',
     accentSoft: 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300',
     badge: 'bg-emerald-600 text-white',
-    isLight: false,
+  },
+  crimson: {
+    name: 'Crimson Carbon',
+    bg: 'bg-neutral-950',
+    surface: 'bg-neutral-900/90 backdrop-blur-md',
+    surfaceAlt: 'bg-neutral-950/80',
+    border: 'border-neutral-800/90',
+    text: 'text-neutral-100',
+    muted: 'text-neutral-400',
+    accentBg: 'bg-rose-600',
+    accentHover: 'hover:bg-rose-500',
+    accentText: 'text-rose-400',
+    accentSoft: 'bg-rose-500/15 border-rose-500/30 text-rose-300',
+    badge: 'bg-rose-600 text-white',
   },
   daylight: {
-    name: 'Daylight Executive',
+    name: 'Daylight Clean',
     bg: 'bg-slate-100',
     surface: 'bg-white',
     surfaceAlt: 'bg-slate-50',
@@ -73,74 +86,127 @@ const THEMES = {
     accentText: 'text-blue-600',
     accentSoft: 'bg-blue-50 border-blue-200 text-blue-700',
     badge: 'bg-blue-600 text-white',
-    isLight: true,
   },
 };
 
-const INITIAL_TASKS = [
+const FALLBACK_TASKS = [
   { id: 'TSK-104', title: 'Verify Vendor KYC Packet #882', module: 'Doc Intel', status: 'In Progress', priority: 'High', assignee: 'A. Sharma' },
   { id: 'TSK-105', title: 'Route Enterprise Escalation Call', module: 'Voice Comms', status: 'Pending', priority: 'Critical', assignee: 'R. Verma' },
   { id: 'TSK-106', title: 'Approve Q4 Compliance Audit Log', module: 'Audit Vault', status: 'Completed', priority: 'Normal', assignee: 'S. Iyer' },
-  { id: 'TSK-107', title: 'Auto-Triage Inbound Claims Batch', module: 'Intake', status: 'In Progress', priority: 'High', assignee: 'System Bot' },
 ];
 
 export default function App() {
-  // Personalization State
-  const [workspaceName, setWorkspaceName] = useState('OMNI FLOW');
-  const [operatorName, setOperatorName] = useState('Lead Architect');
-  const [themeKey, setThemeKey] = useState('obsidian');
-  const [compactCards, setCompactCards] = useState(false);
-  const [showPersonalizer, setShowPersonalizer] = useState(false);
+  // Persistent UI & Backend Config
+  const [workspaceName, setWorkspaceName] = useState(() => localStorage.getItem('of_name') || 'OMNI FLOW');
+  const [operatorName, setOperatorName] = useState(() => localStorage.getItem('of_op') || 'Lead Architect');
+  const [themeKey, setThemeKey] = useState(() => localStorage.getItem('of_theme') || 'obsidian');
+  const [compactCards, setCompactCards] = useState(() => localStorage.getItem('of_compact') === 'true');
+  const [sbUrl, setSbUrl] = useState(() => localStorage.getItem('of_sb_url') || DEFAULT_SUPABASE_URL);
+  const [sbKey, setSbKey] = useState(() => localStorage.getItem('of_sb_key') || DEFAULT_SUPABASE_KEY);
+  const [showSettings, setShowSettings] = useState(false);
 
-  const t = THEMES[themeKey];
+  const t = THEMES[themeKey] || THEMES.obsidian;
 
-  // Core App State
+  // Save preferences locally
+  useEffect(() => {
+    localStorage.setItem('of_name', workspaceName);
+    localStorage.setItem('of_op', operatorName);
+    localStorage.setItem('of_theme', themeKey);
+    localStorage.setItem('of_compact', String(compactCards));
+    localStorage.setItem('of_sb_url', sbUrl);
+    localStorage.setItem('of_sb_key', sbKey);
+  }, [workspaceName, operatorName, themeKey, compactCards, sbUrl, sbKey]);
+
+  // Supabase Client
+  const isConfigured = sbUrl.startsWith('https://') && !sbUrl.includes('YOUR-PROJECT-ID') && sbKey.length > 20;
+  const supabase = useMemo(() => {
+    if (!isConfigured) return null;
+    try {
+      return createClient(sbUrl.trim(), sbKey.trim());
+    } catch {
+      return null;
+    }
+  }, [sbUrl, sbKey, isConfigured]);
+
+  const [dbStatus, setDbStatus] = useState('offline'); // 'live' | 'syncing' | 'offline'
   const [activeTab, setActiveTab] = useState('dashboard');
   const [role, setRole] = useState('Admin');
   const [piiMasked, setPiiMasked] = useState(true);
-  const [tasks, setTasks] = useState(INITIAL_TASKS);
+  const [tasks, setTasks] = useState(FALLBACK_TASKS);
   const [newTaskTitle, setNewTaskTitle] = useState('');
+  const [taskFilter, setTaskFilter] = useState('All');
 
-  // Module 1: Intake & Triage
-  const [intakeInput, setIntakeInput] = useState(
-    'Client ID: 9482-IND | Request: Urgent SLA breach review on invoice #INV-2026-89.'
-  );
+  // Module 1: Intake
+  const [intakeChannel, setIntakeChannel] = useState('Enterprise Portal');
+  const [intakeInput, setIntakeInput] = useState('Client ID: 9482-IND | Urgent SLA breach review on invoice #INV-2026-89.');
   const [triageResult, setTriageResult] = useState(null);
 
-  // Module 2: Document OCR Simulation
+  // Module 2: Doc OCR
   const [selectedDoc, setSelectedDoc] = useState('MSA_Apex_Logistics_2026.pdf');
   const [ocrScanning, setOcrScanning] = useState(false);
   const [ocrOutput, setOcrOutput] = useState(null);
 
-  // Module 3: Voice & Comms Simulation
+  // Module 3: Voice
   const [dialNumber, setDialNumber] = useState('+91 80 4129 8840');
   const [callState, setCallState] = useState('idle');
 
-  // Module 4: Workflow Engine
+  // Module 4: Workflows
   const [rules, setRules] = useState([
     { id: 'R-01', name: 'Auto-escalate Critical SLA Tickets > 30m', active: true },
-    { id: 'R-02', name: 'Push Verified OCR JSON to ERP Webhook', active: true },
-    { id: 'R-03', name: 'Redact Aadhaar/PAN/GSTIN before Audit Export', active: true },
+    { id: 'R-02', name: 'Sync Verified OCR JSON to Supabase Tasks', active: true },
+    { id: 'R-03', name: 'Redact GSTIN/PAN before Audit Vault Export', active: true },
   ]);
   const [workflowLog, setWorkflowLog] = useState([
     '09:42 AM — Triggered SLA Escalation Rule #R-01',
-    '10:15 AM — Synced OCR JSON payload to Unified Task Queue',
+    '10:15 AM — Connected Supabase Task Sync Bridge',
   ]);
 
-  // Module 5: Security & Audit Log
+  // Module 5: Audit Logs
   const [auditLogs, setAuditLogs] = useState([
-    { time: '10:22 AM', actor: 'Admin', event: 'Viewed Unified Dashboard KPIs', status: 'Allowed' },
-    { time: '09:58 AM', actor: 'System', event: 'PII Redaction Mask Verified (29AABCU****R1ZM)', status: 'Enforced' },
+    { logged_at: '10:22 AM', actor: 'System', event: 'Initialized OMNI FLOW v2.0 Security Core', status: 'Allowed' },
   ]);
 
-  const addAudit = (event, status = 'Allowed') => {
-    const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    setAuditLogs((prev) => [{ time, actor: `${operatorName} (${role})`, event, status }, ...prev]);
+  // Sync from Supabase on mount or credential change
+  const syncFromCloud = async () => {
+    if (!supabase) {
+      setDbStatus('offline');
+      return;
+    }
+    setDbStatus('syncing');
+    const [taskRes, logRes] = await Promise.all([
+      supabase.from('omni_tasks').select('*').order('created_at', { ascending: false }),
+      supabase.from('omni_audit_logs').select('*').order('created_at', { ascending: false }).limit(25),
+    ]);
+
+    if (!taskRes.error && taskRes.data) {
+      setTasks(taskRes.data);
+      setDbStatus('live');
+    } else {
+      setDbStatus('offline');
+    }
+
+    if (!logRes.error && logRes.data && logRes.data.length > 0) {
+      setAuditLogs(logRes.data);
+    }
+  };
+
+  useEffect(() => {
+    syncFromCloud();
+  }, [supabase]);
+
+  const recordAudit = async (event, status = 'Allowed') => {
+    const logged_at = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const actor = `${operatorName} (${role})`;
+    const entry = { logged_at, actor, event, status };
+    setAuditLogs((prev) => [entry, ...prev]);
+    if (supabase) {
+      await supabase.from('omni_audit_logs').insert([entry]);
+    }
   };
 
   const maskData = (raw, masked) => (piiMasked ? masked : raw);
 
-  const handleAddTask = (e) => {
+  const handleAddTask = async (e) => {
     e.preventDefault();
     if (!newTaskTitle.trim() || role === 'Auditor') return;
     const created = {
@@ -151,60 +217,75 @@ export default function App() {
       priority: 'High',
       assignee: operatorName,
     };
-    setTasks([created, ...tasks]);
+    setTasks((prev) => [created, ...prev]);
     setNewTaskTitle('');
-    addAudit(`Created task ${created.id}: ${created.title}`);
+    if (supabase) {
+      await supabase.from('omni_tasks').insert([created]);
+    }
+    recordAudit(`Created task ${created.id}: ${created.title}`);
   };
 
-  const toggleTaskStatus = (id) => {
+  const toggleTaskStatus = async (task) => {
     if (role === 'Auditor') {
-      addAudit(`Blocked status update on ${id} (Auditor read-only)`, 'Denied');
+      recordAudit(`Blocked status update on ${task.id} (Auditor read-only)`, 'Denied');
       return;
     }
-    setTasks((prev) =>
-      prev.map((task) => {
-        if (task.id !== id) return task;
-        const next =
-          task.status === 'Pending'
-            ? 'In Progress'
-            : task.status === 'In Progress'
-            ? 'Completed'
-            : 'Pending';
-        addAudit(`Updated ${id} status -> ${next}`);
-        return { ...task, status: next };
-      })
-    );
+    const next =
+      task.status === 'Pending'
+        ? 'In Progress'
+        : task.status === 'In Progress'
+        ? 'Completed'
+        : 'Pending';
+
+    setTasks((prev) => prev.map((item) => (item.id === task.id ? { ...item, status: next } : item)));
+    if (supabase) {
+      await supabase.from('omni_tasks').update({ status: next }).eq('id', task.id);
+    }
+    recordAudit(`Updated ${task.id} -> ${next}`);
   };
 
-  const runTriageDemo = () => {
+  const deleteTask = async (id) => {
+    if (role !== 'Admin') {
+      recordAudit(`Blocked delete on ${id} (Admin required)`, 'Denied');
+      return;
+    }
+    setTasks((prev) => prev.filter((item) => item.id !== id));
+    if (supabase) {
+      await supabase.from('omni_tasks').delete().eq('id', id);
+    }
+    recordAudit(`Deleted task ${id}`);
+  };
+
+  const runTriageDemo = async () => {
     if (role === 'Auditor') {
-      addAudit('Blocked Intake Triage execution (Auditor role)', 'Denied');
+      recordAudit('Blocked Intake Triage (Auditor role)', 'Denied');
       return;
     }
     setTriageResult({
+      channel: intakeChannel,
       intent: 'SLA Dispute & Billing Escalation',
-      confidence: '94.2% (Local Rule Classifier)',
+      confidence: '94.2% (Simulated Classifier)',
       routedTo: 'Tier-2 Finance Ops',
       slaWindow: '2 Hours',
     });
-    const newId = `TSK-${Math.floor(200 + Math.random() * 700)}`;
-    setTasks((prev) => [
-      {
-        id: newId,
-        title: 'SLA Dispute: #INV-2026-89',
-        module: 'Intake',
-        status: 'Pending',
-        priority: 'Critical',
-        assignee: 'Tier-2 Ops',
-      },
-      ...prev,
-    ]);
-    addAudit(`Simulated Intake Triage -> Created ${newId}`);
+    const newTask = {
+      id: `TSK-${Math.floor(200 + Math.random() * 700)}`,
+      title: `[${intakeChannel}] SLA Escalation Review`,
+      module: 'Intake',
+      status: 'Pending',
+      priority: 'Critical',
+      assignee: 'Tier-2 Ops',
+    };
+    setTasks((prev) => [newTask, ...prev]);
+    if (supabase) {
+      await supabase.from('omni_tasks').insert([newTask]);
+    }
+    recordAudit(`Simulated Intake Triage -> Synced ${newTask.id}`);
   };
 
   const runOcrDemo = () => {
     if (role === 'Auditor') {
-      addAudit('Blocked OCR Scan execution (Auditor role)', 'Denied');
+      recordAudit('Blocked OCR Scan (Auditor role)', 'Denied');
       return;
     }
     setOcrScanning(true);
@@ -212,47 +293,45 @@ export default function App() {
     setTimeout(() => {
       setOcrScanning(false);
       setOcrOutput({
-        fileName: selectedDoc,
         docType: 'Master Service Agreement (Simulated OCR)',
         entity: 'Apex Logistics Pvt Ltd',
         taxId: maskData('29AABCU9603R1ZM', '29AABCU****R1ZM'),
         totalValue: '₹14,80,000',
         anomalies: '0 Clause Conflicts Detected',
       });
-      addAudit(`Simulated OCR extraction on ${selectedDoc}`);
-    }, 800);
+      recordAudit(`Simulated OCR scan on ${selectedDoc}`);
+    }, 700);
   };
 
   const triggerCallDemo = () => {
     if (role === 'Auditor') {
-      addAudit('Blocked SIP Dialer attempt (Auditor role)', 'Denied');
+      recordAudit('Blocked SIP Dialer (Auditor role)', 'Denied');
       return;
     }
     setCallState('dialing');
-    setTimeout(() => setCallState('connected'), 900);
-    addAudit(`Initiated simulated SIP bridge to ${maskData(dialNumber, '+91 80 **** 8840')}`);
+    setTimeout(() => setCallState('connected'), 800);
+    recordAudit(`Initiated simulated SIP bridge to ${maskData(dialNumber, '+91 80 **** 8840')}`);
   };
 
   const endCallDemo = () => {
     setCallState('logged');
     const stamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    setWorkflowLog((prev) => [
-      `${stamp} — Simulated SIP Call (${maskData(dialNumber, '+91 80 **** 8840')}) archived`,
-      ...prev,
-    ]);
-    addAudit('Completed simulated SIP call & logged disposition');
+    setWorkflowLog((prev) => [`${stamp} — Simulated SIP Call logged to Audit Vault`, ...prev]);
+    recordAudit('Ended simulated SIP call & saved disposition');
   };
 
   const toggleRule = (ruleId) => {
     if (role !== 'Admin') {
-      addAudit(`Blocked Rule ${ruleId} toggle (Requires Admin)`, 'Denied');
+      recordAudit(`Blocked Rule ${ruleId} toggle (Admin required)`, 'Denied');
       return;
     }
-    setRules((prev) =>
-      prev.map((r) => (r.id === ruleId ? { ...r, active: !r.active } : r))
-    );
-    addAudit(`Toggled automation rule ${ruleId}`);
+    setRules((prev) => prev.map((r) => (r.id === ruleId ? { ...r, active: !r.active } : r)));
+    recordAudit(`Toggled workflow rule ${ruleId}`);
   };
+
+  const filteredTasks = tasks.filter((item) => (taskFilter === 'All' ? true : item.status === taskFilter));
+  const completedCount = tasks.filter((item) => item.status === 'Completed').length;
+  const completionPct = tasks.length ? Math.round((completedCount / tasks.length) * 100) : 0;
 
   const navItems = [
     { id: 'dashboard', label: 'Overview', icon: LayoutDashboard },
@@ -276,7 +355,7 @@ export default function App() {
             </div>
             <div className="min-w-0">
               <h1 className="font-bold tracking-tight text-base leading-none truncate">{workspaceName}</h1>
-              <span className={`text-[11px] ${t.muted}`}>Operator: {operatorName}</span>
+              <span className={`text-[11px] ${t.muted}`}>{operatorName}</span>
             </div>
           </div>
 
@@ -289,9 +368,7 @@ export default function App() {
                   key={item.id}
                   onClick={() => setActiveTab(item.id)}
                   className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition ${
-                    active
-                      ? `${t.accentBg} text-white shadow-sm`
-                      : `${t.muted} hover:opacity-90`
+                    active ? `${t.accentBg} text-white shadow-sm` : `${t.muted} hover:opacity-90`
                   }`}
                 >
                   <Icon className="w-4 h-4 shrink-0" />
@@ -304,27 +381,27 @@ export default function App() {
 
         <div className="space-y-3">
           <button
-            onClick={() => setShowPersonalizer(true)}
+            onClick={() => setShowSettings(true)}
             className={`w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl text-xs font-semibold border ${t.border} ${t.surfaceAlt} hover:opacity-90 transition`}
           >
             <Palette className={`w-4 h-4 ${t.accentText}`} />
-            Customize UI & Brand
+            UI & Supabase Setup
           </button>
 
           <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-500 space-y-1">
             <div className="font-semibold flex items-center gap-1.5">
-              <AlertTriangle className="w-3.5 h-3.5" /> Prototype Simulation
+              <AlertTriangle className="w-3.5 h-3.5" /> External Bridges
             </div>
             <p className="opacity-85 leading-relaxed text-[11px]">
-              External AI models, OCR engines & PSTN lines are disconnected and clearly simulated.
+              DB: {dbStatus === 'live' ? 'Supabase Live' : 'Local Fallback'} • AI/OCR/SIP: Simulated
             </p>
           </div>
         </div>
       </aside>
 
       {/* Main Content Shell */}
-      <div className="flex-1 flex flex-col pb-20 md:pb-0 min-w-0">
-        {/* Top Security & Personalization Bar */}
+      <div className="flex-1 flex flex-col pb-24 md:pb-0 min-w-0">
+        {/* Top Bar */}
         <header className={`sticky top-0 z-20 ${t.surface} border-b ${t.border} px-4 py-3 flex flex-wrap items-center justify-between gap-2`}>
           <div className="flex items-center gap-2 md:hidden min-w-0">
             <div className={`h-8 w-8 rounded-lg ${t.accentBg} flex items-center justify-center font-bold text-xs text-white shrink-0`}>
@@ -332,24 +409,45 @@ export default function App() {
             </div>
             <div className="min-w-0">
               <div className="font-bold text-sm leading-tight truncate">{workspaceName}</div>
-              <div className="text-[10px] text-amber-500 font-medium">Simulated APIs • Local Build</div>
+              <div className="text-[10px] flex items-center gap-1">
+                {dbStatus === 'live' ? (
+                  <span className="text-emerald-500 font-semibold">● Supabase Live</span>
+                ) : (
+                  <span className="text-amber-500 font-medium">● Local Mode (Tap Gear)</span>
+                )}
+              </div>
             </div>
           </div>
 
           <div className="hidden md:flex items-center gap-2 text-xs">
-            <span className="px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-500 border border-amber-500/30 font-medium">
-              Simulation Mode: External AI / OCR / Telephony Not Connected
+            <span
+              className={`px-2.5 py-1 rounded-full border font-medium flex items-center gap-1.5 ${
+                dbStatus === 'live'
+                  ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-500'
+                  : 'bg-amber-500/10 border-amber-500/30 text-amber-500'
+              }`}
+            >
+              {dbStatus === 'live' ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
+              {dbStatus === 'live' ? 'PostgreSQL Connected' : 'Local Fallback (AI/OCR/SIP Simulated)'}
             </span>
           </div>
 
           <div className="flex items-center gap-2 ml-auto">
             <button
-              onClick={() => setShowPersonalizer(true)}
+              onClick={syncFromCloud}
+              className={`p-1.5 rounded-lg border ${t.border} ${t.surfaceAlt}`}
+              title="Refresh from Supabase"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${dbStatus === 'syncing' ? 'animate-spin' : ''} ${t.accentText}`} />
+            </button>
+
+            <button
+              onClick={() => setShowSettings(true)}
               className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border ${t.border} ${t.surfaceAlt}`}
-              title="Customize Theme & Workspace"
+              title="Customize UI & Connect Supabase"
             >
               <Palette className={`w-3.5 h-3.5 ${t.accentText}`} />
-              <span className="hidden sm:inline">Theme</span>
+              <span className="hidden sm:inline">Customize</span>
             </button>
 
             <button
@@ -359,7 +457,6 @@ export default function App() {
                   ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-500'
                   : 'bg-rose-500/10 border-rose-500/30 text-rose-500'
               }`}
-              title="Toggle PII Redaction"
             >
               {piiMasked ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
               <span className="hidden sm:inline">{piiMasked ? 'PII Masked' : 'PII Exposed'}</span>
@@ -371,60 +468,61 @@ export default function App() {
                 value={role}
                 onChange={(e) => {
                   setRole(e.target.value);
-                  addAudit(`Switched active RBAC role to ${e.target.value}`);
+                  recordAudit(`Switched RBAC role -> ${e.target.value}`);
                 }}
                 className="bg-transparent text-xs font-medium focus:outline-none"
               >
                 <option value="Admin" className="text-slate-900">Admin</option>
                 <option value="Operator" className="text-slate-900">Operator</option>
-                <option value="Auditor" className="text-slate-900">Auditor (Read-Only)</option>
+                <option value="Auditor" className="text-slate-900">Auditor</option>
               </select>
             </div>
           </div>
         </header>
 
-        {/* Personalization Drawer / Modal */}
-        {showPersonalizer && (
-          <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-            <div className={`${t.surface} border ${t.border} rounded-2xl max-w-md w-full p-5 space-y-4 shadow-2xl`}>
+        {/* UI & Supabase Backend Settings Modal */}
+        {showSettings && (
+          <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+            <div className={`${t.surface} border ${t.border} rounded-2xl max-w-md w-full p-5 space-y-4 shadow-2xl my-auto`}>
               <div className="flex items-center justify-between">
                 <h3 className="font-bold text-base flex items-center gap-2">
-                  <Palette className={`w-4 h-4 ${t.accentText}`} /> Personalize Workspace UI
+                  <Database className={`w-4 h-4 ${t.accentText}`} /> UI & Supabase Backend
                 </h3>
-                <button onClick={() => setShowPersonalizer(false)} className={`p-1 rounded-lg ${t.muted}`}>
+                <button onClick={() => setShowSettings(false)} className={`p-1 rounded-lg ${t.muted}`}>
                   <X className="w-4 h-4" />
                 </button>
               </div>
 
               <div className="space-y-3 text-xs">
-                <div>
-                  <label className={`block font-medium mb-1 ${t.muted}`}>Workspace / App Title</label>
-                  <input
-                    type="text"
-                    value={workspaceName}
-                    onChange={(e) => setWorkspaceName(e.target.value || 'OMNI FLOW')}
-                    className={`w-full px-3 py-2 rounded-lg border ${t.border} ${t.surfaceAlt} focus:outline-none`}
-                  />
-                </div>
-
-                <div>
-                  <label className={`block font-medium mb-1 ${t.muted}`}>Operator Display Name</label>
-                  <input
-                    type="text"
-                    value={operatorName}
-                    onChange={(e) => setOperatorName(e.target.value || 'Operator')}
-                    className={`w-full px-3 py-2 rounded-lg border ${t.border} ${t.surfaceAlt} focus:outline-none`}
-                  />
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className={`block font-medium mb-1 ${t.muted}`}>App Title</label>
+                    <input
+                      type="text"
+                      value={workspaceName}
+                      onChange={(e) => setWorkspaceName(e.target.value || 'OMNI FLOW')}
+                      className={`w-full px-3 py-2 rounded-lg border ${t.border} ${t.surfaceAlt} focus:outline-none`}
+                    />
+                  </div>
+                  <div>
+                    <label className={`block font-medium mb-1 ${t.muted}`}>Operator Name</label>
+                    <input
+                      type="text"
+                      value={operatorName}
+                      onChange={(e) => setOperatorName(e.target.value || 'Operator')}
+                      className={`w-full px-3 py-2 rounded-lg border ${t.border} ${t.surfaceAlt} focus:outline-none`}
+                    />
+                  </div>
                 </div>
 
                 <div>
                   <label className={`block font-medium mb-1.5 ${t.muted}`}>Color Theme</label>
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className="grid grid-cols-2 gap-2">
                     {Object.entries(THEMES).map(([key, val]) => (
                       <button
                         key={key}
                         onClick={() => setThemeKey(key)}
-                        className={`p-2.5 rounded-xl border text-left transition ${
+                        className={`p-2 rounded-xl border text-left transition ${
                           themeKey === key ? `${t.accentSoft} font-semibold` : `${t.border} ${t.surfaceAlt}`
                         }`}
                       >
@@ -434,7 +532,30 @@ export default function App() {
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between pt-1">
+                <div className={`p-3 rounded-xl border ${t.border} ${t.surfaceAlt} space-y-2`}>
+                  <div className="font-semibold flex items-center justify-between">
+                    <span>Supabase Cloud Connection</span>
+                    <span className={dbStatus === 'live' ? 'text-emerald-500' : 'text-amber-500'}>
+                      {dbStatus === 'live' ? 'Connected' : 'Not Connected'}
+                    </span>
+                  </div>
+                  <input
+                    type="text"
+                    placeholder="https://xxxx.supabase.co"
+                    value={sbUrl}
+                    onChange={(e) => setSbUrl(e.target.value)}
+                    className={`w-full px-2.5 py-1.5 rounded-lg border ${t.border} ${t.surface} font-mono text-[11px]`}
+                  />
+                  <input
+                    type="text"
+                    placeholder="sb_publishable_..."
+                    value={sbKey}
+                    onChange={(e) => setSbKey(e.target.value)}
+                    className={`w-full px-2.5 py-1.5 rounded-lg border ${t.border} ${t.surface} font-mono text-[11px]`}
+                  />
+                </div>
+
+                <div className="flex items-center justify-between">
                   <span className="font-medium">Compact Card Density</span>
                   <button
                     onClick={() => setCompactCards(!compactCards)}
@@ -448,46 +569,53 @@ export default function App() {
               </div>
 
               <button
-                onClick={() => setShowPersonalizer(false)}
+                onClick={() => {
+                  syncFromCloud();
+                  setShowSettings(false);
+                }}
                 className={`w-full py-2.5 rounded-xl font-semibold text-xs text-white ${t.accentBg} ${t.accentHover}`}
               >
-                Apply & Close
+                Save & Connect
               </button>
             </div>
           </div>
         )}
 
-        {/* Main Workspace Container */}
+        {/* Main Workspace */}
         <main className="flex-1 p-4 md:p-6 max-w-5xl w-full mx-auto space-y-5">
-          {/* OVERVIEW DASHBOARD */}
           {activeTab === 'dashboard' && (
             <>
+              {/* KPI Strip */}
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
                 <div className={`${t.surface} border ${t.border} ${pad} rounded-2xl`}>
-                  <div className={`text-xs ${t.muted}`}>Active Modules</div>
-                  <div className="text-2xl font-bold mt-1">5 / 5</div>
-                  <div className="text-[11px] text-emerald-500 mt-1">Unified Core Ready</div>
-                </div>
-                <div className={`${t.surface} border ${t.border} ${pad} rounded-2xl`}>
-                  <div className={`text-xs ${t.muted}`}>Open Tasks</div>
-                  <div className="text-2xl font-bold mt-1">
-                    {tasks.filter((item) => item.status !== 'Completed').length}
+                  <div className={`text-xs ${t.muted}`}>Task Completion</div>
+                  <div className="text-2xl font-bold mt-1">{completionPct}%</div>
+                  <div className="w-full h-1.5 bg-slate-800 rounded-full mt-2 overflow-hidden">
+                    <div className={`h-full ${t.accentBg}`} style={{ width: `${completionPct}%` }} />
                   </div>
-                  <div className={`text-[11px] ${t.accentText} mt-1`}>Tap badge to cycle</div>
                 </div>
                 <div className={`${t.surface} border ${t.border} ${pad} rounded-2xl`}>
-                  <div className={`text-xs ${t.muted}`}>Access Level</div>
-                  <div className="text-2xl font-bold mt-1 text-emerald-500">{role}</div>
-                  <div className={`text-[11px] ${t.muted} mt-1`}>PII: {piiMasked ? 'Redacted' : 'Visible'}</div>
+                  <div className={`text-xs ${t.muted}`}>Total Queue</div>
+                  <div className="text-2xl font-bold mt-1">{tasks.length}</div>
+                  <div className={`text-[11px] ${t.accentText} mt-1`}>
+                    {tasks.filter((i) => i.status !== 'Completed').length} Open Items
+                  </div>
                 </div>
                 <div className={`${t.surface} border ${t.border} ${pad} rounded-2xl`}>
-                  <div className={`text-xs ${t.muted}`}>External APIs</div>
-                  <div className="text-2xl font-bold mt-1 text-amber-500">Mocked</div>
-                  <div className="text-[11px] text-amber-500/80 mt-1">No live AI/OCR/SIP</div>
+                  <div className={`text-xs ${t.muted}`}>Database Sync</div>
+                  <div className={`text-2xl font-bold mt-1 ${dbStatus === 'live' ? 'text-emerald-500' : 'text-amber-500'}`}>
+                    {dbStatus === 'live' ? 'Live' : 'Local'}
+                  </div>
+                  <div className={`text-[11px] ${t.muted} mt-1`}>Supabase Postgres</div>
+                </div>
+                <div className={`${t.surface} border ${t.border} ${pad} rounded-2xl`}>
+                  <div className={`text-xs ${t.muted}`}>RBAC Session</div>
+                  <div className="text-2xl font-bold mt-1">{role}</div>
+                  <div className={`text-[11px] ${t.muted} mt-1`}>PII: {piiMasked ? 'Masked' : 'Visible'}</div>
                 </div>
               </div>
 
-              {/* 5 Module Quick Launch Grid */}
+              {/* 5 Core Modules Grid */}
               <div className={`${t.surface} border ${t.border} ${pad} rounded-2xl`}>
                 <h2 className="text-sm font-semibold mb-3">Five Core Workflow Modules</h2>
                 <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
@@ -507,15 +635,25 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Shared Cross-Module Task Tracker */}
+              {/* Unified Task Queue */}
               <div className={`${t.surface} border ${t.border} ${pad} rounded-2xl space-y-3`}>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className="text-sm font-semibold flex items-center gap-2">
                     <CheckSquare className={`w-4 h-4 ${t.accentText}`} /> Shared Task Queue
                   </h2>
-                  <span className={`text-[11px] ${t.muted}`}>
-                    {role === 'Auditor' ? 'Read-Only (Auditor)' : 'Tap status pill to progress'}
-                  </span>
+                  <div className="flex gap-1">
+                    {['All', 'Pending', 'In Progress', 'Completed'].map((st) => (
+                      <button
+                        key={st}
+                        onClick={() => setTaskFilter(st)}
+                        className={`px-2 py-1 rounded-lg text-[10px] font-semibold transition ${
+                          taskFilter === st ? t.badge : `${t.surfaceAlt} ${t.muted}`
+                        }`}
+                      >
+                        {st}
+                      </button>
+                    ))}
+                  </div>
                 </div>
 
                 {role !== 'Auditor' && (
@@ -524,7 +662,7 @@ export default function App() {
                       type="text"
                       value={newTaskTitle}
                       onChange={(e) => setNewTaskTitle(e.target.value)}
-                      placeholder="Add new operational task..."
+                      placeholder="Create task (syncs to Supabase if connected)..."
                       className={`flex-1 px-3 py-2 rounded-xl text-xs border ${t.border} ${t.surfaceAlt} focus:outline-none`}
                     />
                     <button
@@ -537,7 +675,7 @@ export default function App() {
                 )}
 
                 <div className="space-y-2">
-                  {tasks.map((task) => (
+                  {filteredTasks.map((task) => (
                     <div
                       key={task.id}
                       className={`flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-xl ${t.surfaceAlt} border ${t.border}`}
@@ -552,18 +690,29 @@ export default function App() {
                         </div>
                       </div>
 
-                      <button
-                        onClick={() => toggleTaskStatus(task.id)}
-                        className={`self-start sm:self-center px-2.5 py-1 rounded-full text-[11px] font-semibold border transition ${
-                          task.status === 'Completed'
-                            ? 'bg-emerald-500/15 text-emerald-500 border-emerald-500/30'
-                            : task.status === 'In Progress'
-                            ? 'bg-indigo-500/15 text-indigo-400 border-indigo-500/30'
-                            : 'bg-amber-500/15 text-amber-500 border-amber-500/30'
-                        }`}
-                      >
-                        {task.status}
-                      </button>
+                      <div className="flex items-center gap-2 self-start sm:self-center">
+                        <button
+                          onClick={() => toggleTaskStatus(task)}
+                          className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition ${
+                            task.status === 'Completed'
+                              ? 'bg-emerald-500/15 text-emerald-500 border-emerald-500/30'
+                              : task.status === 'In Progress'
+                              ? 'bg-indigo-500/15 text-indigo-400 border-indigo-500/30'
+                              : 'bg-amber-500/15 text-amber-500 border-amber-500/30'
+                          }`}
+                        >
+                          {task.status}
+                        </button>
+                        {role === 'Admin' && (
+                          <button
+                            onClick={() => deleteTask(task.id)}
+                            className={`p-1 rounded-lg ${t.muted} hover:text-rose-500`}
+                            title="Delete Task"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -571,20 +720,31 @@ export default function App() {
             </>
           )}
 
-          {/* MODULE 1: INTAKE & TRIAGE */}
+          {/* MODULE 1: INTAKE */}
           {activeTab === 'intake' && (
             <div className={`${t.surface} border ${t.border} ${pad} rounded-2xl space-y-4`}>
               <div className="flex items-center justify-between">
                 <h2 className="text-base font-bold flex items-center gap-2">
-                  <Inbox className={`w-5 h-5 ${t.accentText}`} /> Module 1: Omnichannel Intake & Triage
+                  <Inbox className={`w-5 h-5 ${t.accentText}`} /> Module 1: Omnichannel Intake
                 </h2>
                 <span className="text-[11px] px-2 py-0.5 rounded bg-amber-500/15 text-amber-500 font-medium">
                   Simulated AI Classifier
                 </span>
               </div>
-              <p className={`text-xs ${t.muted}`}>
-                Demonstrates intent extraction and automatic queue routing. Live LLM APIs are intentionally disconnected in this build.
-              </p>
+
+              <div className="flex gap-2">
+                {['Enterprise Portal', 'Support Email', 'WhatsApp Ops'].map((ch) => (
+                  <button
+                    key={ch}
+                    onClick={() => setIntakeChannel(ch)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-medium border ${
+                      intakeChannel === ch ? t.accentSoft : `${t.border} ${t.surfaceAlt}`
+                    }`}
+                  >
+                    {ch}
+                  </button>
+                ))}
+              </div>
 
               <textarea
                 rows={3}
@@ -597,41 +757,29 @@ export default function App() {
                 onClick={runTriageDemo}
                 className={`px-4 py-2.5 rounded-xl text-xs font-semibold text-white flex items-center gap-2 ${t.accentBg} ${t.accentHover}`}
               >
-                <Sparkles className="w-4 h-4" /> Run Simulated Triage & Push to Queue
+                <Sparkles className="w-4 h-4" /> Classify & Push Task to Database
               </button>
 
               {triageResult && (
                 <div className={`p-4 rounded-xl border ${t.border} ${t.surfaceAlt} grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs`}>
-                  <div>
-                    <span className={t.muted}>Detected Intent:</span>
-                    <div className="font-semibold mt-0.5">{triageResult.intent}</div>
-                  </div>
-                  <div>
-                    <span className={t.muted}>Classifier Confidence:</span>
-                    <div className="font-semibold text-amber-500 mt-0.5">{triageResult.confidence}</div>
-                  </div>
-                  <div>
-                    <span className={t.muted}>Auto-Routed Queue:</span>
-                    <div className="font-semibold mt-0.5">{triageResult.routedTo}</div>
-                  </div>
-                  <div>
-                    <span className={t.muted}>SLA Target:</span>
-                    <div className="font-semibold text-emerald-500 mt-0.5">{triageResult.slaWindow}</div>
-                  </div>
+                  <div><span className={t.muted}>Channel:</span> <div className="font-semibold">{triageResult.channel}</div></div>
+                  <div><span className={t.muted}>Intent:</span> <div className="font-semibold">{triageResult.intent}</div></div>
+                  <div><span className={t.muted}>Confidence:</span> <div className="font-semibold text-amber-500">{triageResult.confidence}</div></div>
+                  <div><span className={t.muted}>Routed Queue:</span> <div className="font-semibold text-emerald-500">{triageResult.routedTo}</div></div>
                 </div>
               )}
             </div>
           )}
 
-          {/* MODULE 2: DOCUMENT INTELLIGENCE & OCR */}
+          {/* MODULE 2: DOC OCR */}
           {activeTab === 'ocr' && (
             <div className={`${t.surface} border ${t.border} ${pad} rounded-2xl space-y-4`}>
               <div className="flex items-center justify-between">
                 <h2 className="text-base font-bold flex items-center gap-2">
-                  <FileText className={`w-5 h-5 ${t.accentText}`} /> Module 2: Document Intelligence & OCR
+                  <FileText className={`w-5 h-5 ${t.accentText}`} /> Module 2: Document OCR
                 </h2>
                 <span className="text-[11px] px-2 py-0.5 rounded bg-amber-500/15 text-amber-500 font-medium">
-                  Simulated OCR Pipeline
+                  Simulated OCR Engine
                 </span>
               </div>
 
@@ -650,43 +798,28 @@ export default function App() {
                   className={`px-4 py-2.5 rounded-xl text-xs font-semibold text-white flex items-center justify-center gap-2 ${t.accentBg} ${t.accentHover}`}
                 >
                   <FileCheck2 className="w-4 h-4" />
-                  {ocrScanning ? 'Simulating Extraction...' : 'Extract Fields (Mock OCR)'}
+                  {ocrScanning ? 'Simulating OCR...' : 'Extract Fields (Mock OCR)'}
                 </button>
               </div>
 
               {ocrOutput && (
                 <div className={`p-4 rounded-xl border ${t.border} ${t.surfaceAlt} space-y-2 text-xs`}>
-                  <div className="flex justify-between">
-                    <span className={t.muted}>Document Type:</span>
-                    <span className="font-semibold">{ocrOutput.docType}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className={t.muted}>Counterparty:</span>
-                    <span className="font-semibold">{ocrOutput.entity}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className={t.muted}>GSTIN / Tax ID (PII Aware):</span>
-                    <span className="font-mono font-semibold text-emerald-500">{ocrOutput.taxId}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className={t.muted}>Contract Value:</span>
-                    <span className="font-semibold">{ocrOutput.totalValue}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className={t.muted}>Validation Check:</span>
-                    <span className="font-semibold text-emerald-500">{ocrOutput.anomalies}</span>
-                  </div>
+                  <div className="flex justify-between"><span className={t.muted}>Document Type:</span><span className="font-semibold">{ocrOutput.docType}</span></div>
+                  <div className="flex justify-between"><span className={t.muted}>Counterparty:</span><span className="font-semibold">{ocrOutput.entity}</span></div>
+                  <div className="flex justify-between"><span className={t.muted}>GSTIN (PII Masked):</span><span className="font-mono font-semibold text-emerald-500">{ocrOutput.taxId}</span></div>
+                  <div className="flex justify-between"><span className={t.muted}>Contract Value:</span><span className="font-semibold">{ocrOutput.totalValue}</span></div>
+                  <div className="flex justify-between"><span className={t.muted}>Audit Check:</span><span className="font-semibold text-emerald-500">{ocrOutput.anomalies}</span></div>
                 </div>
               )}
             </div>
           )}
 
-          {/* MODULE 3: VOICE & TELEPHONY DISPATCH */}
+          {/* MODULE 3: VOICE */}
           {activeTab === 'voice' && (
             <div className={`${t.surface} border ${t.border} ${pad} rounded-2xl space-y-4`}>
               <div className="flex items-center justify-between">
                 <h2 className="text-base font-bold flex items-center gap-2">
-                  <PhoneCall className={`w-5 h-5 ${t.accentText}`} /> Module 3: Voice & Comms Bridge
+                  <PhoneCall className={`w-5 h-5 ${t.accentText}`} /> Module 3: Voice & Comms
                 </h2>
                 <span className="text-[11px] px-2 py-0.5 rounded bg-amber-500/15 text-amber-500 font-medium">
                   No Live PSTN / SIP Carrier
@@ -694,17 +827,13 @@ export default function App() {
               </div>
 
               <div className={`p-4 rounded-xl border ${t.border} ${t.surfaceAlt} space-y-3`}>
-                <div className="text-xs">
-                  <label className={`block mb-1 ${t.muted}`}>Target Enterprise Number</label>
-                  <input
-                    type="text"
-                    value={piiMasked ? '+91 80 **** 8840' : dialNumber}
-                    readOnly={piiMasked}
-                    onChange={(e) => setDialNumber(e.target.value)}
-                    className={`w-full px-3 py-2 rounded-lg border ${t.border} ${t.surface} font-mono text-xs`}
-                  />
-                </div>
-
+                <input
+                  type="text"
+                  value={piiMasked ? '+91 80 **** 8840' : dialNumber}
+                  readOnly={piiMasked}
+                  onChange={(e) => setDialNumber(e.target.value)}
+                  className={`w-full px-3 py-2 rounded-lg border ${t.border} ${t.surface} font-mono text-xs`}
+                />
                 <div className="flex items-center gap-2">
                   {callState === 'idle' || callState === 'logged' ? (
                     <button
@@ -721,7 +850,6 @@ export default function App() {
                       <PhoneOff className="w-4 h-4" /> End & Log Disposition
                     </button>
                   )}
-
                   <span className="text-xs font-medium capitalize px-2.5 py-1 rounded-lg bg-amber-500/10 text-amber-500">
                     State: {callState}
                   </span>
@@ -730,22 +858,19 @@ export default function App() {
             </div>
           )}
 
-          {/* MODULE 4: AUTOMATION WORKFLOW ENGINE */}
+          {/* MODULE 4: WORKFLOWS */}
           {activeTab === 'workflow' && (
             <div className={`${t.surface} border ${t.border} ${pad} rounded-2xl space-y-4`}>
               <div className="flex items-center justify-between">
                 <h2 className="text-base font-bold flex items-center gap-2">
-                  <Workflow className={`w-5 h-5 ${t.accentText}`} /> Module 4: Workflow Orchestration
+                  <Workflow className={`w-5 h-5 ${t.accentText}`} /> Module 4: Workflow Engine
                 </h2>
-                <span className={`text-[11px] ${t.muted}`}>Admin-only rule toggling</span>
+                <span className={`text-[11px] ${t.muted}`}>Admin-only toggle</span>
               </div>
 
               <div className="space-y-2">
                 {rules.map((r) => (
-                  <div
-                    key={r.id}
-                    className={`flex items-center justify-between p-3 rounded-xl border ${t.border} ${t.surfaceAlt}`}
-                  >
+                  <div key={r.id} className={`flex items-center justify-between p-3 rounded-xl border ${t.border} ${t.surfaceAlt}`}>
                     <div className="text-xs">
                       <span className={`font-mono mr-2 ${t.accentText}`}>{r.id}</span>
                       <span className="font-medium">{r.name}</span>
@@ -769,9 +894,7 @@ export default function App() {
                   <Terminal className={`w-3.5 h-3.5 ${t.accentText}`} /> Execution Trace
                 </div>
                 {workflowLog.map((entry, idx) => (
-                  <div key={idx} className={`text-[11px] font-mono ${t.muted}`}>
-                    {entry}
-                  </div>
+                  <div key={idx} className={`text-[11px] font-mono ${t.muted}`}>{entry}</div>
                 ))}
               </div>
             </div>
@@ -782,42 +905,26 @@ export default function App() {
             <div className={`${t.surface} border ${t.border} ${pad} rounded-2xl space-y-4`}>
               <div className="flex items-center justify-between">
                 <h2 className="text-base font-bold flex items-center gap-2">
-                  <ShieldCheck className={`w-5 h-5 ${t.accentText}`} /> Module 5: Security Controls & Audit Vault
+                  <ShieldCheck className={`w-5 h-5 ${t.accentText}`} /> Module 5: Security & Audit Vault
                 </h2>
-                <span className="text-[11px] text-emerald-500 font-semibold">RBAC Enforced</span>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-                <div className={`p-3 rounded-xl border ${t.border} ${t.surfaceAlt}`}>
-                  <div className={t.muted}>Current Session Role</div>
-                  <div className="font-bold text-sm mt-0.5">{role}</div>
-                </div>
-                <div className={`p-3 rounded-xl border ${t.border} ${t.surfaceAlt}`}>
-                  <div className={t.muted}>PII Redaction Filter</div>
-                  <div className="font-bold text-sm mt-0.5">{piiMasked ? 'Active (Masked)' : 'Disabled'}</div>
-                </div>
-                <div className={`p-3 rounded-xl border ${t.border} ${t.surfaceAlt}`}>
-                  <div className={t.muted}>External Connectors</div>
-                  <div className="font-bold text-sm mt-0.5 text-amber-500">Sandboxed / Offline</div>
-                </div>
+                <span className="text-[11px] text-emerald-500 font-semibold">
+                  {dbStatus === 'live' ? 'Persisted in Postgres' : 'Local Session'}
+                </span>
               </div>
 
               <div className="space-y-2">
-                <div className="text-xs font-semibold">Immutable Session Audit Trail</div>
                 {auditLogs.map((log, i) => (
                   <div
                     key={i}
                     className={`flex flex-col sm:flex-row sm:items-center justify-between gap-1 p-2.5 rounded-xl border ${t.border} ${t.surfaceAlt} text-xs`}
                   >
                     <div>
-                      <span className={`font-mono text-[11px] mr-2 ${t.muted}`}>{log.time}</span>
+                      <span className={`font-mono text-[11px] mr-2 ${t.muted}`}>{log.logged_at}</span>
                       <span className="font-semibold">{log.actor}:</span> <span>{log.event}</span>
                     </div>
                     <span
                       className={`self-start sm:self-center px-2 py-0.5 rounded text-[10px] font-semibold ${
-                        log.status === 'Denied'
-                          ? 'bg-rose-500/15 text-rose-500'
-                          : 'bg-emerald-500/15 text-emerald-500'
+                        log.status === 'Denied' ? 'bg-rose-500/15 text-rose-500' : 'bg-emerald-500/15 text-emerald-500'
                       }`}
                     >
                       {log.status}
@@ -830,8 +937,8 @@ export default function App() {
         </main>
       </div>
 
-      {/* Mobile Bottom Navigation Bar */}
-      <nav className={`md:hidden fixed bottom-0 inset-x-0 z-30 ${t.surface} border-t ${t.border} grid grid-cols-6 py-1.5 px-1`}>
+      {/* Floating Mobile Bottom Navigation Dock */}
+      <nav className={`md:hidden fixed bottom-3 inset-x-3 z-30 ${t.surface} border ${t.border} rounded-2xl shadow-2xl grid grid-cols-6 py-2 px-1`}>
         {navItems.map((item) => {
           const Icon = item.icon;
           const active = activeTab === item.id;
@@ -839,7 +946,7 @@ export default function App() {
             <button
               key={item.id}
               onClick={() => setActiveTab(item.id)}
-              className={`flex flex-col items-center justify-center py-1 rounded-lg text-[10px] font-medium transition ${
+              className={`flex flex-col items-center justify-center py-1 rounded-xl text-[10px] font-medium transition ${
                 active ? t.accentText : t.muted
               }`}
             >
