@@ -27,8 +27,8 @@ import {
 } from 'lucide-react';
 
 // Optional: Hardcode your Supabase credentials here so every APK build connects automatically
-const DEFAULT_SUPABASE_URL = 'NEXT_PUBLIC_SUPABASE_URL=https://lqtujjntgavgadnbgfyj.supabase.co';
-const DEFAULT_SUPABASE_KEY = 'NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=sb_publishable_JNdRj7FV34qyEDkj4FDSqA_aUu-jRgu';
+const DEFAULT_SUPABASE_URL = 'https://lqtujjntgavgadnbgfyj.supabase.co';
+const DEFAULT_SUPABASE_KEY = 'sb_publishable_JNdRj7FV34qyEDkj4FDSqA_aUu-jRgu';
 
 const THEMES = {
   obsidian: {
