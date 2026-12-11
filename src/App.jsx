@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { createClient } from '@supabase/supabase-js';
 import { TextToSpeech } from '@capacitor-community/text-to-speech';
+import { createWorker } from 'tesseract.js';
 import {
   FileCheck2,
   UserCog,
@@ -19,10 +20,10 @@ import {
   Upload,
   Camera,
   RotateCcw,
-  ShieldAlert,
   Trash2,
   CheckSquare,
-  FileSpreadsheet,
+  Plus,
+  Flag,
   WifiOff,
   CloudUpload
 } from 'lucide-react';
@@ -72,87 +73,21 @@ const THEMES = {
   },
 };
 
-const FORM_TEMPLATES = {
-  farmer: {
-    id: 'farmer',
-    name: 'Farmer Crop & Subsidy (PM-KISAN)',
-    docs: {
-      'en-IN': 'Required documents: 12-digit Government ID, Land Passbook / RTC, and Income Certificate.',
-      'hi-IN': 'आवश्यक दस्तावेज: 12-अंकीय पहचान पत्र, भूमि पासबुक और आय प्रमाण पत्र।',
-      'kn-IN': 'ಅಗತ್ಯ ದಾಖಲೆಗಳು: 12-ಅಂಕಿಯ ಗುರುತಿನ ಚೀಟಿ, ಪಹಣಿ (RTC) ಮತ್ತು ಆದಾಯ ಪ್ರಮಾಣಪತ್ರ.',
-    },
-    fields: [
-      { key: 'fullName', label: 'Farmer Full Name', placeholder: 'e.g., Ramesh Gowda', validate: (v) => v.trim().length >= 3 },
-      { key: 'govId', label: '12-Digit Government ID', placeholder: '12-digit ID number', isSensitiveId: true, validate: (v) => /^\d{12}$/.test(v.replace(/\s+/g, '')) },
-      { key: 'mobile', label: 'Mobile Number (10 Digits)', placeholder: '10-digit mobile', validate: (v) => /^\d{10}$/.test(v.replace(/\D/g, '').slice(-10)) },
-      { key: 'villageDistrict', label: 'Village / District', placeholder: 'e.g., Maddur, Mandya', validate: (v) => v.trim().length >= 3 },
-      { key: 'landSurvey', label: 'Land Survey / Patta No.', placeholder: 'e.g., SY-142/2B', validate: (v) => v.trim().length >= 2 },
-      { key: 'annualIncome', label: 'Annual Income (₹)', placeholder: 'e.g., 85000', validate: (v) => /^\d+$/.test(v.replace(/[₹,\s]/g, '')) && Number(v.replace(/[₹,\s]/g, '')) > 0 },
-    ],
-    samples: {
-      partial: { fullName: 'Savitha Devi', govId: '991204', mobile: '9900112233', villageDistrict: 'Kolar District', landSurvey: '', annualIncome: '72000' },
-      complete: { fullName: 'Manjunath K', govId: '541288903412', mobile: '9880112233', villageDistrict: 'Nanjangud, Mysuru', landSurvey: 'SY-88/1A', annualIncome: '95000' },
-    },
-  },
-  pension: {
-    id: 'pension',
-    name: 'Senior / Disability Welfare Pension',
-    docs: {
-      'en-IN': 'Required documents: 12-digit Government ID, Age / Medical Certificate, and Bank Passbook.',
-      'hi-IN': 'आवश्यक दस्तावेज: 12-अंकीय पहचान पत्र, आयु प्रमाण पत्र और बैंक पासबुक।',
-      'kn-IN': 'ಅಗತ್ಯ ದಾಖಲೆಗಳು: 12-ಅಂಕಿಯ ಗುರುತಿನ ಚೀಟಿ, ವಯಸ್ಸಿನ ಪ್ರಮಾಣಪತ್ರ ಮತ್ತು ಬ್ಯಾಂಕ್ ಪಾಸ್‌ಬುಕ್.',
-    },
-    fields: [
-      { key: 'fullName', label: 'Beneficiary Full Name', placeholder: 'e.g., Lakshmamma', validate: (v) => v.trim().length >= 3 },
-      { key: 'govId', label: '12-Digit Government ID', placeholder: '12-digit ID number', isSensitiveId: true, validate: (v) => /^\d{12}$/.test(v.replace(/\s+/g, '')) },
-      { key: 'ageYears', label: 'Age (Years)', placeholder: 'e.g., 68', validate: (v) => /^\d{1,3}$/.test(v.trim()) && Number(v) >= 18 && Number(v) <= 120 },
-      { key: 'mobile', label: 'Contact / Nominee Mobile', placeholder: '10-digit mobile', validate: (v) => /^\d{10}$/.test(v.replace(/\D/g, '').slice(-10)) },
-      { key: 'villageDistrict', label: 'Village / District', placeholder: 'e.g., Hoskote, Bengaluru Rural', validate: (v) => v.trim().length >= 3 },
-      { key: 'bankIfsc', label: 'Bank Account / IFSC', placeholder: 'e.g., SBIN0004122', validate: (v) => v.trim().length >= 6 },
-    ],
-    samples: {
-      partial: { fullName: 'Venkatappa', govId: '77120', ageYears: '67', mobile: '9845011223', villageDistrict: 'Tumakuru', bankIfsc: '' },
-      complete: { fullName: 'Kamalamma R', govId: '623490128834', ageYears: '71', mobile: '9448123456', villageDistrict: 'Hassan', bankIfsc: 'CNRB0001822' },
-    },
-  },
-  scholarship: {
-    id: 'scholarship',
-    name: 'Student Scholarship & Income Cert',
-    docs: {
-      'en-IN': 'Required documents: Student 12-digit ID, Previous Marks Card, and Family Income Certificate.',
-      'hi-IN': 'आवश्यक दस्तावेज: छात्र का 12-अंकीय पहचान पत्र, अंक पत्र और परिवार का आय प्रमाण पत्र।',
-      'kn-IN': 'ಅಗತ್ಯ ದಾಖಲೆಗಳು: ವಿದ್ಯಾರ್ಥಿಯ 12-ಅಂಕಿಯ ಗುರುತಿನ ಚೀಟಿ, ಅಂಕಪಟ್ಟಿ ಮತ್ತು ಆದಾಯ ಪ್ರಮಾಣಪತ್ರ.',
-    },
-    fields: [
-      { key: 'fullName', label: 'Student Full Name', placeholder: 'e.g., Kavya S', validate: (v) => v.trim().length >= 3 },
-      { key: 'govId', label: 'Student 12-Digit ID', placeholder: '12-digit ID number', isSensitiveId: true, validate: (v) => /^\d{12}$/.test(v.replace(/\s+/g, '')) },
-      { key: 'guardianName', label: 'Parent / Guardian Name', placeholder: 'e.g., Suresh Babu', validate: (v) => v.trim().length >= 3 },
-      { key: 'mobile', label: 'Parent Mobile Number', placeholder: '10-digit mobile', validate: (v) => /^\d{10}$/.test(v.replace(/\D/g, '').slice(-10)) },
-      { key: 'institution', label: 'School / College Name', placeholder: 'e.g., Govt PU College, Mandya', validate: (v) => v.trim().length >= 3 },
-      { key: 'annualIncome', label: 'Family Annual Income (₹)', placeholder: 'e.g., 60000', validate: (v) => /^\d+$/.test(v.replace(/[₹,\s]/g, '')) && Number(v.replace(/[₹,\s]/g, '')) > 0 },
-    ],
-    samples: {
-      partial: { fullName: 'Darshan M', govId: '88219033', guardianName: 'Mohan Kumar', mobile: '9740112233', institution: '', annualIncome: '55000' },
-      complete: { fullName: 'Ananya P', govId: '412398765432', guardianName: 'Prakash R', mobile: '9611223344', institution: 'Govt First Grade College', annualIncome: '48000' },
-    },
-  },
-};
-
 const PRIVACY_SCRIPTS = {
   'en-IN': {
     label: 'English',
-    privacyNotice:
-      'Privacy Guarantee: Any document uploaded or photographed is read only in temporary memory to fill your form and is immediately deleted. Only your filled answers and missing fields are saved. Do you accept?',
+    guidanceText:
+      'Please hold your document clearly or upload the file. Privacy Guarantee: Your photo or document is read only in temporary memory to create form fields and is immediately deleted. Only the extracted text details are saved. Do you accept?',
   },
   'hi-IN': {
     label: 'हिन्दी (Hindi)',
-    privacyNotice:
-      'गोपनीयता सूचना: अपलोड की गई फ़ाइल या खींची गई फ़ोटो केवल फ़ॉर्म भरने के लिए पढ़ी जाएगी और तुरंत हटा दी जाएगी। केवल भरे गए उत्तर और अधूरे फ़ील्ड सहेजे जाएंगे। क्या आप सहमत हैं?',
+    guidanceText:
+      'कृपया अपना दस्तावेज़ स्पष्ट रूप से दिखाएं या फ़ाइल अपलोड करें। गोपनीयता सूचना: आपकी फ़ोटो या दस्तावेज़ केवल फ़ॉर्म भरने के लिए पढ़े जाएंगे और तुरंत हटा दिए जाएंगे। केवल निकाले गए विवरण सहेजे जाएंगे। क्या आप सहमत हैं?',
   },
   'kn-IN': {
     label: 'ಕನ್ನಡ (Kannada)',
-    privacyNotice:
-      'ಗೌಪ್ಯತಾ ಖಾತರಿ: ಅಪ್‌ಲೋಡ್ ಮಾಡಿದ ದಾಖಲೆ ಅಥವಾ ತೆಗೆದ ಫೋಟೋವನ್ನು ಫಾರ್ಮ್ ತುಂಬಲು ಮಾತ್ರ ಬಳಸಿ ತಕ್ಷಣವೇ ಅಳಿಸಲಾಗುತ್ತದೆ. ಭರ್ತಿ ಮಾಡಿದ ವಿವರಗಳು ಮತ್ತು ಬಾಕಿ ಮಾಹಿತಿಯನ್ನು ಮಾತ್ರ ಉಳಿಸಲಾಗುತ್ತದೆ. ನೀವು ಒಪ್ಪುತ್ತೀರಾ?',
+    guidanceText:
+      'ದಯವಿಟ್ಟು ನಿಮ್ಮ ದಾಖಲೆಯ ಸ್ಪಷ್ಟ ಫೋಟೋ ತೆಗೆಯಿರಿ ಅಥವಾ ಫೈಲ್ ಅಪ್‌ಲೋಡ್ ಮಾಡಿ. ಗೌಪ್ಯತಾ ಖಾತರಿ: ನಿಮ್ಮ ಫೋಟೋ ಅಥವಾ ದಾಖಲೆಯನ್ನು ಫಾರ್ಮ್ ತುಂಬಲು ಮಾತ್ರ ಬಳಸಿ ತಕ್ಷಣವೇ ಅಳಿಸಲಾಗುತ್ತದೆ. ವಿವರಗಳನ್ನು ಮಾತ್ರ ಉಳಿಸಲಾಗುತ್ತದೆ. ನೀವು ಒಪ್ಪುತ್ತೀರಾ?',
   },
 };
 
@@ -188,20 +123,26 @@ export default function App() {
   const [activeTab, setActiveTab] = useState('intake');
   const [piiMasked, setPiiMasked] = useState(true);
 
-  const [templateKey, setTemplateKey] = useState('farmer');
-  const activeTemplate = FORM_TEMPLATES[templateKey];
+  // Voice & Consent State
   const [voiceLang, setVoiceLang] = useState('en-IN');
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [consentStatus, setConsentStatus] = useState('pending');
 
+  // Dynamic Form Fields Allocated From Document/Photo
+  // Each item: { id, label, value, status: 'verified' | 'flagged', isSensitive }
+  const [dynamicFields, setDynamicFields] = useState([]);
+  const [detectedDocTitle, setDetectedDocTitle] = useState('');
+  const [newFieldLabel, setNewFieldLabel] = useState('');
+  const [newFieldValue, setNewFieldValue] = useState('');
+
+  // Ephemeral Capture State
   const [captureSource, setCaptureSource] = useState('');
   const [ephemeralFileName, setEphemeralFileName] = useState('');
   const [cameraPreviewUrl, setCameraPreviewUrl] = useState('');
   const [extracting, setExtracting] = useState(false);
-  const [formData, setFormData] = useState({});
   const [editingSubmissionId, setEditingSubmissionId] = useState(null);
-  const [hasExtracted, setHasExtracted] = useState(false);
 
+  // Saved Submissions, Offline Queue & Audit Logs
   const [submissions, setSubmissions] = useState(() => {
     try {
       return JSON.parse(localStorage.getItem('of_cached_subs') || '[]');
@@ -217,7 +158,7 @@ export default function App() {
     }
   });
   const [auditLogs, setAuditLogs] = useState([
-    { logged_at: 'Ready', actor: 'System', event: 'Zero-Document-Storage & Camera/Upload Intake Active', status: 'Allowed' },
+    { logged_at: 'Ready', actor: 'System', event: 'Dynamic Zero-Storage OCR & Form Allocator Ready', status: 'Allowed' },
   ]);
 
   useEffect(() => {
@@ -286,19 +227,8 @@ export default function App() {
     }
   };
 
-  const handleTemplateChange = (newKey) => {
-    stopGuidance();
-    setTemplateKey(newKey);
-    setFormData({});
-    setHasExtracted(false);
-    setEditingSubmissionId(null);
-    clearEphemeralMedia();
-  };
-
   const speakGuidance = async () => {
-    const docsText = activeTemplate.docs[voiceLang];
-    const privacyText = PRIVACY_SCRIPTS[voiceLang].privacyNotice;
-    const fullText = `${docsText} ${privacyText}`;
+    const fullText = PRIVACY_SCRIPTS[voiceLang].guidanceText;
     setIsSpeaking(true);
     try {
       await TextToSpeech.speak({ text: fullText, lang: voiceLang, rate: 0.95, pitch: 1.0 });
@@ -330,39 +260,86 @@ export default function App() {
       recordAudit(`Applicant ACCEPTED zero-storage voice consent (${PRIVACY_SCRIPTS[voiceLang].label})`);
     } else {
       setConsentStatus('declined');
-      setFormData({});
-      setHasExtracted(false);
+      setDynamicFields([]);
+      setDetectedDocTitle('');
       setEditingSubmissionId(null);
       clearEphemeralMedia();
       recordAudit('Applicant DECLINED consent — camera/upload locked & RAM cleared', 'Denied');
     }
   };
 
+  // Dynamically builds form boxes based ONLY on what is found in the scanned photo or document
+  const allocateDynamicFieldsFromText = (rawText) => {
+    const lines = rawText
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l.length >= 2);
 
-  const extractFieldsFromRawText = (text) => {
-    const clean = text.replace(/\r/g, '\n');
-    const extractField = (pattern) => {
-      const match = clean.match(new RegExp(pattern, 'i'));
-      return match && match[1] ? match[1].trim() : '';
+    const allocated = [];
+    const seenLabels = new Set();
+
+    const pushField = (label, value, isSensitive = false) => {
+      const cleanLabel = label.replace(/[:=-]+$/, '').trim();
+      const cleanVal = value.trim();
+      if (!cleanLabel || !cleanVal) return;
+      const key = cleanLabel.toLowerCase();
+      if (seenLabels.has(key)) return;
+      seenLabels.add(key);
+
+      allocated.push({
+        id: `fld_${Date.now()}_${allocated.length}`,
+        label: cleanLabel,
+        value: cleanVal,
+        status: cleanVal.length < 2 ? 'flagged' : 'verified',
+        isSensitive,
+      });
     };
 
-    // Detect 12-digit ID anywhere on card even without a label
-    const idMatch = clean.match(/\b\d{4}[\s-]?\d{4}[\s-]?\d{4}\b/);
-    // Detect 10-digit Indian mobile number
-    const phoneMatch = clean.match(/(?:\+91[\s-]?)?\b[6-9]\d{9}\b/);
+    // 1. Parse explicit "Key: Value" or "Key - Value" lines present in the document
+    for (const line of lines) {
+      const kvMatch = line.match(/^([A-Za-z][A-Za-z0-9\s/().-]{1,32})\s*[:=-]\s*(.+)$/);
+      if (kvMatch) {
+        const lbl = kvMatch[1].trim();
+        const val = kvMatch[2].trim();
+        const sensitive = /id|aadhaar|uid|pan|account|passport/i.test(lbl);
+        pushField(lbl, val, sensitive);
+      }
+    }
 
-    return {
-      fullName: extractField('(?:name|applicant|student|beneficiary)\\s*[:=-]?\\s*([A-Za-z.\\s]{3,40})'),
-      govId: idMatch ? idMatch[0].replace(/[\s-]/g, '') : extractField('(?:id|uid|number)\\s*[:=-]\\s*([\\d\\s]{6,16})').replace(/\s+/g, ''),
-      mobile: phoneMatch ? phoneMatch[0].replace(/\D/g, '').slice(-10) : '',
-      villageDistrict: extractField('(?:village|district|address|taluk)\\s*[:=-]\\s*([^\\n]+)'),
-      landSurvey: extractField('(?:survey|patta|rtc|sy)\\s*[:=-]?\\s*([A-Za-z0-9/-]+)'),
-      ageYears: extractField('(?:age|years)\\s*[:=-]?\\s*(\\d{1,3})'),
-      bankIfsc: (clean.match(/\b[A-Z]{4}0[A-Z0-9]{6}\b/i)?.[0] || '').toUpperCase(),
-      guardianName: extractField('(?:parent|guardian|father|mother|s/o|d/o|w/o)\\s*[:=-]?\\s*([A-Za-z.\\s]{3,40})'),
-      institution: extractField('(?:school|college|institution)\\s*[:=-]\\s*([^\\n]+)'),
-      annualIncome: extractField('(?:income|amount|annual)\\s*[:=-]?\\s*[₹Rs.\\s]*([\\d,]+)').replace(/,/g, ''),
-    };
+    // 2. Detect structured entities anywhere in the photo even if labels were cut off
+    const twelveDigitMatch = rawText.match(/\b\d{4}[\s-]?\d{4}[\s-]?\d{4}\b/);
+    if (twelveDigitMatch && !seenLabels.has('12-digit id number')) {
+      pushField('12-Digit ID Number', twelveDigitMatch[0].replace(/[\s-]/g, ''), true);
+    }
+
+    const phoneMatch = rawText.match(/(?:\+91[\s-]?)?\b[6-9]\d{9}\b/);
+    if (phoneMatch && !seenLabels.has('mobile number')) {
+      pushField('Mobile Number', phoneMatch[0].replace(/\D/g, '').slice(-10), false);
+    }
+
+    const dobMatch = rawText.match(/\b\d{2}[/-]\d{2}[/-]\d{4}\b/);
+    if (dobMatch && !seenLabels.has('date / dob')) {
+      pushField('Date / DOB', dobMatch[0], false);
+    }
+
+    const ifscMatch = rawText.match(/\b[A-Z]{4}0[A-Z0-9]{6}\b/);
+    if (ifscMatch && !seenLabels.has('ifsc code')) {
+      pushField('IFSC Code', ifscMatch[0], false);
+    }
+
+    // 3. If OCR read lines without colons (e.g., printed ID card lines), allocate each readable line as a field box
+    if (allocated.length === 0 && lines.length > 0) {
+      lines.slice(0, 8).forEach((line, idx) => {
+        const isNumId = /^\d{8,16}$/.test(line.replace(/\s+/g, ''));
+        pushField(`Extracted Field ${idx + 1}`, line, isNumId);
+      });
+    }
+
+    // Infer document title from the top header line if available
+    const firstHeader = lines.find((l) => !l.includes(':') && l.length >= 4 && l.length <= 45);
+    setDetectedDocTitle(firstHeader || 'Scanned Document Record');
+
+    return allocated;
   };
 
   const handleDocumentOrCameraInput = async (e, mode) => {
@@ -374,7 +351,7 @@ export default function App() {
     setCaptureSource(mode);
     setEphemeralFileName(
       mode === 'camera'
-        ? `Camera_Capture_${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.jpg`
+        ? `Camera_Scan_${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.jpg`
         : file.name
     );
     setEditingSubmissionId(null);
@@ -385,81 +362,108 @@ export default function App() {
       setCameraPreviewUrl(tempUrl);
     }
 
-    let extracted = {};
+    let rawText = '';
     try {
       if (file.type.startsWith('text/') || file.name.endsWith('.json') || file.name.endsWith('.csv')) {
-        const text = await file.text();
-        extracted = extractFieldsFromRawText(text);
+        rawText = await file.text();
       } else if (mode === 'camera' || file.type.startsWith('image/')) {
-        // Run offline OCR directly on the camera image in RAM
         const worker = await createWorker('eng');
-        const { data: { text } } = await worker.recognize(file);
+        const {
+          data: { text },
+        } = await worker.recognize(file);
         await worker.terminate();
-        extracted = extractFieldsFromRawText(text);
+        rawText = text || '';
       }
     } catch (err) {
-      console.error('Ephemeral OCR error:', err);
+      console.error('OCR extraction error:', err);
     }
 
-    // Immediately wipe file handle & temporary object URL from RAM
+    // Immediately purge file handle & preview URL from RAM
     e.target.value = '';
     if (tempUrl) {
       URL.revokeObjectURL(tempUrl);
       setCameraPreviewUrl('');
     }
 
-    setFormData(extracted);
-    setHasExtracted(true);
+    const generatedFields = allocateDynamicFieldsFromText(rawText);
+    setDynamicFields(generatedFields);
     setExtracting(false);
+
     recordAudit(
       mode === 'camera'
-        ? 'Camera photo OCR processed in RAM, form populated & photo purged'
-        : `Document "${file.name}" parsed in RAM & file purged`
+        ? `Camera photo OCR allocated ${generatedFields.length} dynamic fields & purged photo`
+        : `Uploaded "${file.name}" allocated ${generatedFields.length} dynamic fields & purged file`
     );
   };
 
-  const loadSamplePacket = (type) => {
-    if (consentStatus !== 'accepted') return;
-    clearEphemeralMedia();
-    setExtracting(true);
-    setCaptureSource('sample');
-    setEditingSubmissionId(null);
-    setEphemeralFileName(type === 'partial' ? 'Sample_Incomplete_Packet.pdf' : 'Sample_Verified_Packet.pdf');
-    setTimeout(() => {
-      setFormData({ ...activeTemplate.samples[type] });
-      setHasExtracted(true);
-      setExtracting(false);
-      recordAudit('Sample packet extracted & discarded from temporary memory');
-    }, 450);
+  const updateFieldValue = (id, newVal) => {
+    setDynamicFields((prev) =>
+      prev.map((f) => (f.id === id ? { ...f, value: newVal, status: newVal.trim() ? 'verified' : 'flagged' } : f))
+    );
   };
 
-  const fieldStatuses = activeTemplate.fields.map((f) => {
-    const val = formData[f.key] || '';
-    if (!val.trim()) return { ...f, state: 'unfilled', reason: 'Left unfilled' };
-    if (!f.validate(val)) return { ...f, state: 'flagged', reason: 'Wrong format — fix needed' };
-    return { ...f, state: 'filled', reason: 'Verified' };
-  });
+  const updateFieldLabel = (id, newLbl) => {
+    setDynamicFields((prev) => prev.map((f) => (f.id === id ? { ...f, label: newLbl } : f)));
+  };
 
-  const filledCount = fieldStatuses.filter((f) => f.state === 'filled').length;
-  const unfilledFields = fieldStatuses.filter((f) => f.state === 'unfilled');
-  const flaggedFields = fieldStatuses.filter((f) => f.state === 'flagged');
-  const isFormReady = unfilledFields.length === 0 && flaggedFields.length === 0;
+  const toggleFieldFlag = (id) => {
+    setDynamicFields((prev) =>
+      prev.map((f) => (f.id === id ? { ...f, status: f.status === 'flagged' ? 'verified' : 'flagged' } : f))
+    );
+  };
+
+  const removeDynamicField = (id) => {
+    setDynamicFields((prev) => prev.filter((f) => f.id !== id));
+  };
+
+  const handleAddCustomField = (e) => {
+    e.preventDefault();
+    if (!newFieldLabel.trim()) return;
+    const isSensitive = /id|aadhaar|uid|pan|account/i.test(newFieldLabel);
+    setDynamicFields((prev) => [
+      ...prev,
+      {
+        id: `fld_${Date.now()}`,
+        label: newFieldLabel.trim(),
+        value: newFieldValue.trim(),
+        status: newFieldValue.trim() ? 'verified' : 'flagged',
+        isSensitive,
+      },
+    ]);
+    if (!detectedDocTitle) setDetectedDocTitle('Assisted Citizen Form');
+    setNewFieldLabel('');
+    setNewFieldValue('');
+  };
+
+  const verifiedCount = dynamicFields.filter((f) => f.status === 'verified' && f.value.trim()).length;
+  const flaggedOrEmptyFields = dynamicFields.filter((f) => f.status === 'flagged' || !f.value.trim());
+  const isAllVerified = dynamicFields.length > 0 && flaggedOrEmptyFields.length === 0;
 
   const saveFormToSupabase = async () => {
+    if (dynamicFields.length === 0) return;
+
     const subId = editingSubmissionId || `FRM-${Math.floor(1000 + Math.random() * 9000)}`;
+    const primaryNameField = dynamicFields.find((f) => /name|applicant|student|beneficiary/i.test(f.label));
+    const applicantName = primaryNameField?.value || dynamicFields[0]?.value || 'Scanned Applicant';
+
     const leftSummary =
-      [...unfilledFields.map((f) => `${f.label} (Unfilled)`), ...flaggedFields.map((f) => `${f.label} (Wrong)`)].join(', ') ||
-      'None — 100% Complete';
+      flaggedOrEmptyFields.map((f) => `${f.label} (${!f.value.trim() ? 'Empty' : 'Flagged'})`).join(', ') ||
+      'All Extracted Fields Verified';
+
+    const payloadObj = {};
+    dynamicFields.forEach((f) => {
+      payloadObj[f.label] = f.value;
+    });
 
     const record = {
       id: subId,
-      applicant_name: formData.fullName || 'Unnamed Applicant',
-      scheme_type: activeTemplate.name,
-      filled_count: filledCount,
-      total_fields: activeTemplate.fields.length,
+      applicant_name: applicantName,
+      scheme_type: detectedDocTitle || 'Dynamic Document Form',
+      filled_count: verifiedCount,
+      total_fields: dynamicFields.length,
       missing_or_flagged: leftSummary,
       consent_language: PRIVACY_SCRIPTS[voiceLang].label,
-      form_payload: { ...formData, _templateKey: templateKey },
+      form_payload: { fields: dynamicFields, summary: payloadObj },
     };
 
     if (editingSubmissionId) {
@@ -470,7 +474,7 @@ export default function App() {
       } else {
         setOfflineQueue((prev) => [...prev.filter((x) => x.id !== subId), record]);
       }
-      recordAudit(`HITL Reviewer updated ${subId} (${filledCount}/${activeTemplate.fields.length} complete)`);
+      recordAudit(`HITL Reviewer updated ${subId} (${verifiedCount}/${dynamicFields.length} verified)`);
     } else {
       setSubmissions((prev) => [record, ...prev]);
       if (supabase) {
@@ -479,25 +483,36 @@ export default function App() {
       } else {
         setOfflineQueue((prev) => [record, ...prev]);
       }
-      recordAudit(`Saved form ${subId} (${filledCount}/${activeTemplate.fields.length} filled; zero raw docs/photos saved)`);
+      recordAudit(`Saved ${subId} with ${dynamicFields.length} dynamic fields (0 photos/files stored)`);
     }
 
     setEditingSubmissionId(null);
-    setFormData({});
-    setHasExtracted(false);
+    setDynamicFields([]);
+    setDetectedDocTitle('');
     clearEphemeralMedia();
     setActiveTab('hitl');
   };
 
   const openForHitlFix = (sub) => {
-    const savedTemplate = sub.form_payload?._templateKey;
-    if (savedTemplate && FORM_TEMPLATES[savedTemplate]) {
-      setTemplateKey(savedTemplate);
-    }
     setConsentStatus('accepted');
     setEditingSubmissionId(sub.id);
-    setFormData({ ...(sub.form_payload || {}) });
-    setHasExtracted(true);
+    setDetectedDocTitle(sub.scheme_type || 'Dynamic Document Form');
+
+    if (Array.isArray(sub.form_payload?.fields)) {
+      setDynamicFields(sub.form_payload.fields);
+    } else {
+      const rebuilt = Object.entries(sub.form_payload || {})
+        .filter(([k]) => !k.startsWith('_'))
+        .map(([k, v], idx) => ({
+          id: `rebuilt_${idx}`,
+          label: k,
+          value: String(v || ''),
+          status: v ? 'verified' : 'flagged',
+          isSensitive: /id|aadhaar|uid/i.test(k),
+        }));
+      setDynamicFields(rebuilt);
+    }
+
     clearEphemeralMedia();
     setActiveTab('intake');
   };
@@ -512,7 +527,7 @@ export default function App() {
   const pendingHitlCount = submissions.filter((s) => s.filled_count < s.total_fields).length;
 
   const navItems = [
-    { id: 'intake', label: '1. Voice & Form', icon: FileCheck2 },
+    { id: 'intake', label: '1. Scan & Form', icon: FileCheck2 },
     { id: 'hitl', label: `2. HITL Queue (${pendingHitlCount})`, icon: UserCog },
     { id: 'privacy', label: '3. Privacy Log', icon: ShieldCheck },
   ];
@@ -582,7 +597,6 @@ export default function App() {
               <button
                 onClick={syncFromCloud}
                 className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-amber-500/15 border border-amber-500/30 text-amber-400"
-                title="Sync Offline Queue to Supabase"
               >
                 <CloudUpload className="w-3.5 h-3.5" /> Sync ({offlineQueue.length})
               </button>
@@ -595,7 +609,6 @@ export default function App() {
               className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border ${
                 piiMasked ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-500' : 'bg-rose-500/10 border-rose-500/30 text-rose-500'
               }`}
-              title="Mask Verified IDs"
             >
               {piiMasked ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
               <span className="hidden sm:inline">{piiMasked ? 'Verified ID Masked' : 'ID Visible'}</span>
@@ -681,28 +694,7 @@ export default function App() {
         <main className="flex-1 p-4 md:p-6 max-w-4xl w-full mx-auto space-y-4">
           {activeTab === 'intake' && (
             <div className="space-y-4">
-              <div className={`${t.surface} border ${t.border} p-4 rounded-2xl space-y-2.5`}>
-                <label className="text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 opacity-80">
-                  <FileSpreadsheet className={`w-4 h-4 ${t.accentText}`} /> Select Government Form Type
-                </label>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  {Object.values(FORM_TEMPLATES).map((tpl) => {
-                    const selected = templateKey === tpl.id;
-                    return (
-                      <button
-                        key={tpl.id}
-                        onClick={() => handleTemplateChange(tpl.id)}
-                        className={`p-3 rounded-xl border text-left text-xs transition ${
-                          selected ? `${t.accentSoft} font-semibold` : `${t.border} ${t.surfaceAlt} ${t.muted}`
-                        }`}
-                      >
-                        {tpl.name}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
+              {/* 1. Voice Guidance & Consent */}
               <div className={`${t.surface} border ${t.border} p-4 md:p-5 rounded-2xl space-y-3`}>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className="text-sm md:text-base font-bold flex items-center gap-2">
@@ -721,10 +713,9 @@ export default function App() {
                   </select>
                 </div>
 
-                <div className={`p-3 rounded-xl border ${t.border} ${t.surfaceAlt} text-xs space-y-1.5`}>
-                  <p className={`font-semibold ${t.accentText}`}>{activeTemplate.docs[voiceLang]}</p>
-                  <p className={t.muted}>{PRIVACY_SCRIPTS[voiceLang].privacyNotice}</p>
-                </div>
+                <p className={`p-3 rounded-xl border ${t.border} ${t.surfaceAlt} text-xs ${t.muted}`}>
+                  {PRIVACY_SCRIPTS[voiceLang].guidanceText}
+                </p>
 
                 <div className="flex flex-wrap items-center gap-2">
                   {!isSpeaking ? (
@@ -767,6 +758,7 @@ export default function App() {
                 </div>
               </div>
 
+              {/* 2. Choose: Upload Document OR Take Picture (Camera) */}
               <div
                 className={`${t.surface} border ${t.border} p-4 md:p-5 rounded-2xl space-y-3 transition ${
                   consentStatus !== 'accepted' ? 'opacity-45 pointer-events-none' : ''
@@ -774,7 +766,7 @@ export default function App() {
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className="text-sm md:text-base font-bold flex items-center gap-2">
-                    <Sparkles className={`w-5 h-5 ${t.accentText}`} /> 2. Choose Input: Upload Doc or Take Picture
+                    <Sparkles className={`w-5 h-5 ${t.accentText}`} /> 2. Take Picture or Upload Document
                   </h2>
                   <span className="text-[11px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-500 font-semibold">
                     Zero File/Photo Storage
@@ -789,9 +781,9 @@ export default function App() {
                       <Camera className="w-5 h-5" />
                     </div>
                     <div className="text-xs font-bold">
-                      {extracting && captureSource === 'camera' ? 'Scanning Photo in RAM...' : 'Take Picture (Camera)'}
+                      {extracting && captureSource === 'camera' ? 'Reading Photo via OCR...' : 'Take Picture (Camera)'}
                     </div>
-                    <div className={`text-[11px] ${t.muted}`}>Snap physical ID or certificate • Auto-deleted after read</div>
+                    <div className={`text-[11px] ${t.muted}`}>Allocates form boxes directly from photo</div>
                     <input
                       type="file"
                       accept="image/*"
@@ -808,12 +800,12 @@ export default function App() {
                       <Upload className="w-5 h-5" />
                     </div>
                     <div className="text-xs font-bold">
-                      {extracting && captureSource === 'file' ? 'Parsing Document in RAM...' : 'Upload Document'}
+                      {extracting && captureSource === 'file' ? 'Reading Document...' : 'Upload Document'}
                     </div>
-                    <div className={`text-[11px] ${t.muted}`}>Pick PDF, image, CSV, or text file • Auto-deleted after read</div>
+                    <div className={`text-[11px] ${t.muted}`}>Allocates form boxes from image, text, or CSV</div>
                     <input
                       type="file"
-                      accept=".pdf,.txt,.csv,.json,image/*"
+                      accept="image/*,.txt,.csv,.json"
                       className="hidden"
                       onChange={(e) => handleDocumentOrCameraInput(e, 'file')}
                     />
@@ -825,8 +817,8 @@ export default function App() {
                     <div className="flex items-center gap-2.5">
                       <img src={cameraPreviewUrl} alt="Ephemeral scan" className="h-12 w-12 object-cover rounded-lg border border-slate-700" />
                       <div className="text-[11px]">
-                        <div className="font-semibold text-amber-400">Temporary RAM Preview</div>
-                        <div className={t.muted}>Purging image from memory automatically...</div>
+                        <div className="font-semibold text-amber-400">Extracting text from photo in RAM...</div>
+                        <div className={t.muted}>Image will be purged immediately once boxes populate</div>
                       </div>
                     </div>
                     <label className="cursor-pointer px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-slate-800 text-slate-200 flex items-center gap-1">
@@ -842,117 +834,141 @@ export default function App() {
                   </div>
                 )}
 
-                <div className="flex flex-wrap items-center gap-2 pt-1">
-                  <span className={`text-[11px] ${t.muted}`}>Quick Test:</span>
-                  <button
-                    onClick={() => loadSamplePacket('partial')}
-                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-medium border ${t.border} ${t.surfaceAlt}`}
-                  >
-                    Test Partial/Wrong Extraction
-                  </button>
-                  <button
-                    onClick={() => loadSamplePacket('complete')}
-                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-medium border ${t.border} ${t.surfaceAlt}`}
-                  >
-                    Test Complete Extraction
-                  </button>
-                </div>
-
-                {ephemeralFileName && (
+                {ephemeralFileName && !extracting && (
                   <div className="text-[11px] text-emerald-500 font-medium">
-                    ✓ Processed "{ephemeralFileName}" in RAM — raw file/photo deleted immediately.
+                    ✓ Allocated {dynamicFields.length} form boxes from "{ephemeralFileName}" — source image/file deleted.
                   </div>
                 )}
               </div>
 
+              {/* 3. Dynamically Allocated Form Boxes (No Compulsory Fields) */}
               <div
                 className={`${t.surface} border ${t.border} p-4 md:p-5 rounded-2xl space-y-4 ${
                   consentStatus !== 'accepted' ? 'opacity-45 pointer-events-none' : ''
                 }`}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h2 className="text-sm md:text-base font-bold flex items-center gap-2">
-                    <UserCog className={`w-5 h-5 ${t.accentText}`} />
-                    {editingSubmissionId ? `3. Fixing ${editingSubmissionId} (HITL)` : '3. Human-in-the-Loop Form Check'}
-                  </h2>
-                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold">
-                    <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-500">
-                      {filledCount}/{activeTemplate.fields.length} Filled
-                    </span>
-                    {unfilledFields.length > 0 && (
-                      <span className="px-2 py-0.5 rounded bg-amber-500/15 text-amber-500">
-                        {unfilledFields.length} Unfilled
-                      </span>
-                    )}
-                    {flaggedFields.length > 0 && (
-                      <span className="px-2 py-0.5 rounded bg-rose-500/15 text-rose-500">
-                        {flaggedFields.length} Wrong
-                      </span>
+                  <div>
+                    <h2 className="text-sm md:text-base font-bold flex items-center gap-2">
+                      <UserCog className={`w-5 h-5 ${t.accentText}`} />
+                      {editingSubmissionId ? `3. Fixing ${editingSubmissionId} (HITL)` : '3. Document-Allocated Form & HITL Review'}
+                    </h2>
+                    {detectedDocTitle && (
+                      <div className={`text-[11px] ${t.muted} mt-0.5`}>Detected Record: {detectedDocTitle}</div>
                     )}
                   </div>
+
+                  {dynamicFields.length > 0 && (
+                    <div className="flex items-center gap-1.5 text-[11px] font-semibold">
+                      <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-500">
+                        {verifiedCount}/{dynamicFields.length} Verified
+                      </span>
+                      {flaggedOrEmptyFields.length > 0 && (
+                        <span className="px-2 py-0.5 rounded bg-amber-500/15 text-amber-500">
+                          {flaggedOrEmptyFields.length} Needs Attention
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
 
-                {hasExtracted && !isFormReady && (
-                  <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-400 flex items-start gap-2">
-                    <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
-                    <div>
-                      <strong>Human Attention Required:</strong>{' '}
-                      {[...unfilledFields.map((f) => `${f.label} (unfilled)`), ...flaggedFields.map((f) => `${f.label} (wrong format)`)].join(', ')}.
-                    </div>
+                {dynamicFields.length === 0 ? (
+                  <div className={`p-5 rounded-xl border border-dashed ${t.border} ${t.surfaceAlt} text-center text-xs ${t.muted}`}>
+                    No compulsory boxes shown. Take a photo or upload a document above to automatically allocate form boxes from its contents—or add a custom field below.
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {dynamicFields.map((field) => {
+                      const isFlagged = field.status === 'flagged' || !field.value.trim();
+                      const shouldMask = Boolean(field.isSensitive && piiMasked && !isFlagged && field.value.length >= 4);
+                      const displayVal = shouldMask ? `XXXX-XXXX-${field.value.slice(-4)}` : field.value;
+
+                      return (
+                        <div
+                          key={field.id}
+                          className={`p-3 rounded-xl border ${
+                            isFlagged ? 'border-amber-500' : 'border-emerald-500/40'
+                          } ${t.surfaceAlt} space-y-1.5`}
+                        >
+                          <div className="flex items-center justify-between gap-1 text-[11px]">
+                            <input
+                              type="text"
+                              value={field.label}
+                              onChange={(e) => updateFieldLabel(field.id, e.target.value)}
+                              className="font-semibold bg-transparent focus:outline-none w-full"
+                            />
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => toggleFieldFlag(field.id)}
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-semibold flex items-center gap-0.5 ${
+                                  isFlagged ? 'bg-amber-500/20 text-amber-400' : 'bg-emerald-500/15 text-emerald-500'
+                                }`}
+                                title="Toggle Flagged / Verified"
+                              >
+                                <Flag className="w-2.5 h-2.5" />
+                                {isFlagged ? 'Flagged' : 'OK'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => removeDynamicField(field.id)}
+                                className={`p-0.5 ${t.muted} hover:text-rose-500`}
+                                title="Remove Box"
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            </div>
+                          </div>
+
+                          <input
+                            type="text"
+                            value={displayVal}
+                            readOnly={shouldMask}
+                            placeholder="Enter or fix extracted detail..."
+                            onChange={(e) => updateFieldValue(field.id, e.target.value)}
+                            className={`w-full px-2.5 py-1.5 rounded-lg border ${t.border} ${t.surface} text-xs focus:outline-none`}
+                          />
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {fieldStatuses.map((field) => {
-                    const borderColor =
-                      field.state === 'filled'
-                        ? 'border-emerald-500/40'
-                        : field.state === 'flagged'
-                        ? 'border-rose-500'
-                        : 'border-amber-500/70';
+                {/* Add Missing Field Bar for HITL Reviewer */}
+                <form onSubmit={handleAddCustomField} className="flex flex-col sm:flex-row gap-2 pt-1">
+                  <input
+                    type="text"
+                    value={newFieldLabel}
+                    onChange={(e) => setNewFieldLabel(e.target.value)}
+                    placeholder="Add missing field name (e.g., Village)"
+                    className={`flex-1 px-3 py-2 rounded-xl border ${t.border} ${t.surfaceAlt} text-xs`}
+                  />
+                  <input
+                    type="text"
+                    value={newFieldValue}
+                    onChange={(e) => setNewFieldValue(e.target.value)}
+                    placeholder="Value (leave blank to flag as missing)"
+                    className={`flex-1 px-3 py-2 rounded-xl border ${t.border} ${t.surfaceAlt} text-xs`}
+                  />
+                  <button
+                    type="submit"
+                    className={`px-3.5 py-2 rounded-xl text-xs font-semibold border ${t.border} ${t.surfaceAlt} flex items-center justify-center gap-1`}
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Add Box
+                  </button>
+                </form>
 
-                    const shouldMask = Boolean(field.isSensitiveId && piiMasked && field.state === 'filled');
-                    const rawVal = formData[field.key] || '';
-                    const displayVal = shouldMask ? `XXXX-XXXX-${rawVal.slice(-4)}` : rawVal;
-
-                    return (
-                      <div key={field.key} className={`p-3 rounded-xl border ${borderColor} ${t.surfaceAlt} space-y-1`}>
-                        <div className="flex items-center justify-between text-[11px]">
-                          <span className="font-semibold">{field.label}</span>
-                          <span
-                            className={`font-semibold ${
-                              field.state === 'filled'
-                                ? 'text-emerald-500'
-                                : field.state === 'flagged'
-                                ? 'text-rose-500'
-                                : 'text-amber-500'
-                            }`}
-                          >
-                            {field.reason}
-                          </span>
-                        </div>
-                        <input
-                          type="text"
-                          value={displayVal}
-                          readOnly={shouldMask}
-                          placeholder={field.placeholder}
-                          onChange={(e) => setFormData({ ...formData, [field.key]: e.target.value })}
-                          className={`w-full px-2.5 py-1.5 rounded-lg border ${t.border} ${t.surface} text-xs focus:outline-none`}
-                        />
-                      </div>
-                    );
-                  })}
-                </div>
-
-                <button
-                  onClick={saveFormToSupabase}
-                  className={`w-full sm:w-auto px-5 py-2.5 rounded-xl text-xs font-semibold text-white flex items-center justify-center gap-2 ${
-                    isFormReady ? 'bg-emerald-600 hover:bg-emerald-500' : t.accentBg
-                  }`}
-                >
-                  <CheckSquare className="w-4 h-4" />
-                  {isFormReady ? 'Save Completed Form (Zero Files Stored)' : 'Save Form & Flag What Is Left for HITL'}
-                </button>
+                {dynamicFields.length > 0 && (
+                  <button
+                    onClick={saveFormToSupabase}
+                    className={`w-full sm:w-auto px-5 py-2.5 rounded-xl text-xs font-semibold text-white flex items-center justify-center gap-2 ${
+                      isAllVerified ? 'bg-emerald-600 hover:bg-emerald-500' : t.accentBg
+                    }`}
+                  >
+                    <CheckSquare className="w-4 h-4" />
+                    {isAllVerified ? 'Save Verified Form (Zero Photos Stored)' : 'Save Form & Send Flagged Boxes to HITL'}
+                  </button>
+                )}
               </div>
             </div>
           )}
@@ -965,7 +981,7 @@ export default function App() {
                     <UserCog className={`w-5 h-5 ${t.accentText}`} /> Human-in-the-Loop Form Queue
                   </h2>
                   <p className={`text-xs ${t.muted} mt-0.5`}>
-                    Stores only filled form answers & what is left unfilled/wrong—never the source documents or photos.
+                    Stores only the dynamically extracted fields & what is left flagged/empty—never the source photo.
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
@@ -982,7 +998,7 @@ export default function App() {
 
               {submissions.length === 0 ? (
                 <div className={`p-6 text-center rounded-xl border ${t.border} ${t.surfaceAlt} text-xs ${t.muted}`}>
-                  No forms saved yet. Go to <strong>1. Voice & Form</strong> to scan or upload a document.
+                  No forms saved yet. Go to <strong>1. Scan & Form</strong> to take a picture or upload a document.
                 </div>
               ) : (
                 <div className="space-y-2.5">
@@ -1001,7 +1017,7 @@ export default function App() {
                               complete ? 'bg-emerald-500/15 text-emerald-500' : 'bg-amber-500/15 text-amber-500'
                             }`}
                           >
-                            {sub.filled_count}/{sub.total_fields} Filled
+                            {sub.filled_count}/{sub.total_fields} Verified
                           </span>
                         </div>
 
@@ -1017,7 +1033,7 @@ export default function App() {
                             onClick={() => openForHitlFix(sub)}
                             className={`px-3 py-1.5 rounded-lg text-xs font-semibold text-white ${t.accentBg}`}
                           >
-                            {complete ? 'Inspect / Edit Form' : 'Fix Missing & Wrong Fields'}
+                            {complete ? 'Inspect / Edit Boxes' : 'Fix Flagged & Missing Boxes'}
                           </button>
                           <button
                             onClick={() => deleteSubmission(sub.id)}
