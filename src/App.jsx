@@ -338,6 +338,33 @@ export default function App() {
     }
   };
 
+
+  const extractFieldsFromRawText = (text) => {
+    const clean = text.replace(/\r/g, '\n');
+    const extractField = (pattern) => {
+      const match = clean.match(new RegExp(pattern, 'i'));
+      return match && match[1] ? match[1].trim() : '';
+    };
+
+    // Detect 12-digit ID anywhere on card even without a label
+    const idMatch = clean.match(/\b\d{4}[\s-]?\d{4}[\s-]?\d{4}\b/);
+    // Detect 10-digit Indian mobile number
+    const phoneMatch = clean.match(/(?:\+91[\s-]?)?\b[6-9]\d{9}\b/);
+
+    return {
+      fullName: extractField('(?:name|applicant|student|beneficiary)\\s*[:=-]?\\s*([A-Za-z.\\s]{3,40})'),
+      govId: idMatch ? idMatch[0].replace(/[\s-]/g, '') : extractField('(?:id|uid|number)\\s*[:=-]\\s*([\\d\\s]{6,16})').replace(/\s+/g, ''),
+      mobile: phoneMatch ? phoneMatch[0].replace(/\D/g, '').slice(-10) : '',
+      villageDistrict: extractField('(?:village|district|address|taluk)\\s*[:=-]\\s*([^\\n]+)'),
+      landSurvey: extractField('(?:survey|patta|rtc|sy)\\s*[:=-]?\\s*([A-Za-z0-9/-]+)'),
+      ageYears: extractField('(?:age|years)\\s*[:=-]?\\s*(\\d{1,3})'),
+      bankIfsc: (clean.match(/\b[A-Z]{4}0[A-Z0-9]{6}\b/i)?.[0] || '').toUpperCase(),
+      guardianName: extractField('(?:parent|guardian|father|mother|s/o|d/o|w/o)\\s*[:=-]?\\s*([A-Za-z.\\s]{3,40})'),
+      institution: extractField('(?:school|college|institution)\\s*[:=-]\\s*([^\\n]+)'),
+      annualIncome: extractField('(?:income|amount|annual)\\s*[:=-]?\\s*[₹Rs.\\s]*([\\d,]+)').replace(/,/g, ''),
+    };
+  };
+
   const handleDocumentOrCameraInput = async (e, mode) => {
     const file = e.target.files?.[0];
     if (!file || consentStatus !== 'accepted') return;
@@ -352,8 +379,9 @@ export default function App() {
     );
     setEditingSubmissionId(null);
 
+    let tempUrl = '';
     if (mode === 'camera' || file.type.startsWith('image/')) {
-      const tempUrl = URL.createObjectURL(file);
+      tempUrl = URL.createObjectURL(file);
       setCameraPreviewUrl(tempUrl);
     }
 
@@ -361,45 +389,33 @@ export default function App() {
     try {
       if (file.type.startsWith('text/') || file.name.endsWith('.json') || file.name.endsWith('.csv')) {
         const text = await file.text();
-        const extractField = (pattern) => {
-          const match = text.match(new RegExp(pattern, 'i'));
-          return match && match[1] ? match[1].trim() : '';
-        };
-        extracted = {
-          fullName: extractField('(?:name|applicant|student)\\s*[:=-]\\s*([^\\n,]+)'),
-          govId: extractField('(?:id|uid|number)\\s*[:=-]\\s*([\\d\\s]{6,16})').replace(/\s+/g, ''),
-          mobile: extractField('(?:mobile|phone)\\s*[:=-]\\s*([\\d+\\s-]{10,15})').replace(/\D/g, '').slice(-10),
-          villageDistrict: extractField('(?:village|district|address)\\s*[:=-]\\s*([^\\n]+)'),
-          landSurvey: extractField('(?:survey|patta|rtc)\\s*[:=-]\\s*([^\\n,]+)'),
-          ageYears: extractField('(?:age)\\s*[:=-]\\s*(\\d{1,3})'),
-          bankIfsc: extractField('(?:ifsc|account)\\s*[:=-]\\s*([A-Z0-9]+)'),
-          guardianName: extractField('(?:parent|guardian|father|mother)\\s*[:=-]\\s*([^\\n,]+)'),
-          institution: extractField('(?:school|college|institution)\\s*[:=-]\\s*([^\\n,]+)'),
-          annualIncome: extractField('(?:income|amount)\\s*[:=-]\\s*[₹Rs.\\s]*([\\d,]+)').replace(/,/g, ''),
-        };
-      } else {
-        extracted = { ...activeTemplate.samples.partial };
+        extracted = extractFieldsFromRawText(text);
+      } else if (mode === 'camera' || file.type.startsWith('image/')) {
+        // Run offline OCR directly on the camera image in RAM
+        const worker = await createWorker('eng');
+        const { data: { text } } = await worker.recognize(file);
+        await worker.terminate();
+        extracted = extractFieldsFromRawText(text);
       }
-    } catch {}
+    } catch (err) {
+      console.error('Ephemeral OCR error:', err);
+    }
 
+    // Immediately wipe file handle & temporary object URL from RAM
     e.target.value = '';
+    if (tempUrl) {
+      URL.revokeObjectURL(tempUrl);
+      setCameraPreviewUrl('');
+    }
 
-    setTimeout(() => {
-      setFormData(extracted);
-      setHasExtracted(true);
-      setExtracting(false);
-      setTimeout(() => {
-        setCameraPreviewUrl((prev) => {
-          if (prev) URL.revokeObjectURL(prev);
-          return '';
-        });
-      }, 2500);
-      recordAudit(
-        mode === 'camera'
-          ? 'Camera photo scanned in RAM, form populated & photo purged immediately'
-          : `Document "${file.name}" parsed in RAM & file purged immediately`
-      );
-    }, 650);
+    setFormData(extracted);
+    setHasExtracted(true);
+    setExtracting(false);
+    recordAudit(
+      mode === 'camera'
+        ? 'Camera photo OCR processed in RAM, form populated & photo purged'
+        : `Document "${file.name}" parsed in RAM & file purged`
+    );
   };
 
   const loadSamplePacket = (type) => {
