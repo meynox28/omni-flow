@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { createClient } from '@supabase/supabase-js';
 import { TextToSpeech } from '@capacitor-community/text-to-speech';
-import { createWorker } from 'tesseract.js';
 import {
   FileCheck2,
   UserCog,
@@ -19,17 +18,21 @@ import {
   XCircle,
   Upload,
   Camera,
-  RotateCcw,
   Trash2,
   CheckSquare,
   Plus,
   Flag,
   WifiOff,
-  CloudUpload
+  CloudUpload,
+  FileScan,
+  ClipboardCheck,
+  KeyRound,
+  FileText
 } from 'lucide-react';
 
 const DEFAULT_SUPABASE_URL = 'https://lqtujjntgavgadnbgfyj.supabase.co';
 const DEFAULT_SUPABASE_KEY = 'sb_publishable_JNdRj7FV34qyEDkj4FDSqA_aUu-jRgu';
+const DEFAULT_GEMINI_KEY = 'YOUR_GEMINI_API_KEY';
 
 const THEMES = {
   obsidian: {
@@ -76,27 +79,28 @@ const THEMES = {
 const PRIVACY_SCRIPTS = {
   'en-IN': {
     label: 'English',
-    guidanceText:
-      'Please hold your document clearly or upload the file. Privacy Guarantee: Your photo or document is read only in temporary memory to create form fields and is immediately deleted. Only the extracted text details are saved. Do you accept?',
+    privacyNotice:
+      'Privacy Guarantee: Any photo or document you scan is processed strictly in temporary memory to extract text or prepare your hardcopy guide and is immediately deleted. Only text answers are saved. Do you accept?',
   },
   'hi-IN': {
     label: 'हिन्दी (Hindi)',
-    guidanceText:
-      'कृपया अपना दस्तावेज़ स्पष्ट रूप से दिखाएं या फ़ाइल अपलोड करें। गोपनीयता सूचना: आपकी फ़ोटो या दस्तावेज़ केवल फ़ॉर्म भरने के लिए पढ़े जाएंगे और तुरंत हटा दिए जाएंगे। केवल निकाले गए विवरण सहेजे जाएंगे। क्या आप सहमत हैं?',
+    privacyNotice:
+      'गोपनीयता सूचना: आपके द्वारा स्कैन की गई कोई भी फ़ोटो या दस्तावेज़ केवल अस्थायी मेमोरी में पढ़ा जाएगा और तुरंत हटा दिया जाएगा। केवल भरे गए उत्तर सहेजे जाएंगे। क्या आप सहमत हैं?',
   },
   'kn-IN': {
     label: 'ಕನ್ನಡ (Kannada)',
-    guidanceText:
-      'ದಯವಿಟ್ಟು ನಿಮ್ಮ ದಾಖಲೆಯ ಸ್ಪಷ್ಟ ಫೋಟೋ ತೆಗೆಯಿರಿ ಅಥವಾ ಫೈಲ್ ಅಪ್‌ಲೋಡ್ ಮಾಡಿ. ಗೌಪ್ಯತಾ ಖಾತರಿ: ನಿಮ್ಮ ಫೋಟೋ ಅಥವಾ ದಾಖಲೆಯನ್ನು ಫಾರ್ಮ್ ತುಂಬಲು ಮಾತ್ರ ಬಳಸಿ ತಕ್ಷಣವೇ ಅಳಿಸಲಾಗುತ್ತದೆ. ವಿವರಗಳನ್ನು ಮಾತ್ರ ಉಳಿಸಲಾಗುತ್ತದೆ. ನೀವು ಒಪ್ಪುತ್ತೀರಾ?',
+    privacyNotice:
+      'ಗೌಪ್ಯತಾ ಖಾತರಿ: ನೀವು ಸ್ಕ್ಯಾನ್ ಮಾಡುವ ಯಾವುದೇ ಫೋಟೋ ಅಥವಾ ದಾಖಲೆಯನ್ನು ತಾತ್ಕಾಲಿಕ ಮೆಮೊರಿಯಲ್ಲಿ ಮಾತ್ರ ಓದಿ ತಕ್ಷಣವೇ ಅಳಿಸಲಾಗುತ್ತದೆ. ಪಠ್ಯ ವಿವರಗಳನ್ನು ಮಾತ್ರ ಉಳಿಸಲಾಗುತ್ತದೆ. ನೀವು ಒಪ್ಪುತ್ತೀರಾ?',
   },
 };
 
 export default function App() {
   const [workspaceName, setWorkspaceName] = useState(() => localStorage.getItem('of_name') || 'OMNI FLOW');
-  const [reviewerName, setReviewerName] = useState(() => localStorage.getItem('of_op') || 'HITL Reviewer');
+  const [reviewerName, setReviewerName] = useState(() => localStorage.getItem('of_op') || 'Field Officer');
   const [themeKey, setThemeKey] = useState(() => localStorage.getItem('of_theme') || 'obsidian');
   const [sbUrl, setSbUrl] = useState(() => localStorage.getItem('of_sb_url') || DEFAULT_SUPABASE_URL);
   const [sbKey, setSbKey] = useState(() => localStorage.getItem('of_sb_key') || DEFAULT_SUPABASE_KEY);
+  const [geminiKey, setGeminiKey] = useState(() => localStorage.getItem('of_gemini_key') || DEFAULT_GEMINI_KEY);
   const [showSettings, setShowSettings] = useState(false);
 
   const t = THEMES[themeKey] || THEMES.obsidian;
@@ -107,7 +111,8 @@ export default function App() {
     localStorage.setItem('of_theme', themeKey);
     localStorage.setItem('of_sb_url', sbUrl);
     localStorage.setItem('of_sb_key', sbKey);
-  }, [workspaceName, reviewerName, themeKey, sbUrl, sbKey]);
+    localStorage.setItem('of_gemini_key', geminiKey);
+  }, [workspaceName, reviewerName, themeKey, sbUrl, sbKey, geminiKey]);
 
   const isConfigured = sbUrl.startsWith('https://') && !sbUrl.includes('YOUR-PROJECT-ID') && sbKey.length > 20;
   const supabase = useMemo(() => {
@@ -123,24 +128,34 @@ export default function App() {
   const [activeTab, setActiveTab] = useState('intake');
   const [piiMasked, setPiiMasked] = useState(true);
 
+  // Mode Switcher inside Intake Tab:
+  // 'doc_extract' = Existing Direct Document-to-Form Extractor
+  // 'hardcopy_copilot' = New Blank Physical Form -> Required Docs -> Hardcopy Copy-Guide
+  const [intakeMode, setIntakeMode] = useState('doc_extract');
+
   // Voice & Consent State
   const [voiceLang, setVoiceLang] = useState('en-IN');
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [consentStatus, setConsentStatus] = useState('pending');
 
-  // Dynamic Form Fields Allocated From Document/Photo
-  // Each item: { id, label, value, status: 'verified' | 'flagged', isSensitive }
-  const [dynamicFields, setDynamicFields] = useState([]);
-  const [detectedDocTitle, setDetectedDocTitle] = useState('');
+  // Shared Dynamic Form State
+  // Item: { id, label, value, status: 'verified' | 'flagged', isSensitive, sourceDoc }
+  const [formFields, setFormFields] = useState([]);
+  const [detectedFormTitle, setDetectedFormTitle] = useState('');
   const [newFieldLabel, setNewFieldLabel] = useState('');
   const [newFieldValue, setNewFieldValue] = useState('');
-
-  // Ephemeral Capture State
-  const [captureSource, setCaptureSource] = useState('');
-  const [ephemeralFileName, setEphemeralFileName] = useState('');
-  const [cameraPreviewUrl, setCameraPreviewUrl] = useState('');
-  const [extracting, setExtracting] = useState(false);
   const [editingSubmissionId, setEditingSubmissionId] = useState(null);
+
+  // Direct Document Extractor State (Mode A)
+  const [extractingDirect, setExtractingDirect] = useState(false);
+  const [lastDirectSource, setLastDirectSource] = useState('');
+
+  // Physical Form Copilot State (Mode B)
+  const [scanningBlankForm, setScanningBlankForm] = useState(false);
+  const [requiredDocsList, setRequiredDocsList] = useState([]);
+  const [scanningSupportingDoc, setScanningSupportingDoc] = useState(false);
+  const [mergedDocCount, setMergedDocCount] = useState(0);
+  const [hardcopyView, setHardcopyView] = useState(false);
 
   // Saved Submissions, Offline Queue & Audit Logs
   const [submissions, setSubmissions] = useState(() => {
@@ -158,7 +173,7 @@ export default function App() {
     }
   });
   const [auditLogs, setAuditLogs] = useState([
-    { logged_at: 'Ready', actor: 'System', event: 'Dynamic Zero-Storage OCR & Form Allocator Ready', status: 'Allowed' },
+    { logged_at: 'Ready', actor: 'System', event: 'Dual-Mode Zero-Storage Form Engine & Hardcopy Copilot Active', status: 'Allowed' },
   ]);
 
   useEffect(() => {
@@ -169,21 +184,6 @@ export default function App() {
     localStorage.setItem('of_offline_queue', JSON.stringify(offlineQueue));
   }, [offlineQueue]);
 
-  useEffect(() => {
-    return () => {
-      if (cameraPreviewUrl) URL.revokeObjectURL(cameraPreviewUrl);
-    };
-  }, [cameraPreviewUrl]);
-
-  const clearEphemeralMedia = () => {
-    if (cameraPreviewUrl) {
-      URL.revokeObjectURL(cameraPreviewUrl);
-      setCameraPreviewUrl('');
-    }
-    setEphemeralFileName('');
-    setCaptureSource('');
-  };
-
   const syncFromCloud = async () => {
     if (!supabase) {
       setDbStatus('offline');
@@ -193,9 +193,7 @@ export default function App() {
 
     if (offlineQueue.length > 0) {
       const { error: pushErr } = await supabase.from('omni_form_submissions').upsert(offlineQueue);
-      if (!pushErr) {
-        setOfflineQueue([]);
-      }
+      if (!pushErr) setOfflineQueue([]);
     }
 
     const [subRes, logRes] = await Promise.all([
@@ -227,15 +225,14 @@ export default function App() {
     }
   };
 
-  const speakGuidance = async () => {
-    const fullText = PRIVACY_SCRIPTS[voiceLang].guidanceText;
+  const speakText = async (textToSpeak) => {
     setIsSpeaking(true);
     try {
-      await TextToSpeech.speak({ text: fullText, lang: voiceLang, rate: 0.95, pitch: 1.0 });
+      await TextToSpeech.speak({ text: textToSpeak, lang: voiceLang, rate: 0.95, pitch: 1.0 });
     } catch {
       if ('speechSynthesis' in window) {
         window.speechSynthesis.cancel();
-        const utter = new SpeechSynthesisUtterance(fullText);
+        const utter = new SpeechSynthesisUtterance(textToSpeak);
         utter.lang = voiceLang;
         utter.onend = () => setIsSpeaking(false);
         window.speechSynthesis.speak(utter);
@@ -253,174 +250,312 @@ export default function App() {
     if ('speechSynthesis' in window) window.speechSynthesis.cancel();
   };
 
+  const resetActiveWorkspace = () => {
+    setFormFields([]);
+    setDetectedFormTitle('');
+    setRequiredDocsList([]);
+    setMergedDocCount(0);
+    setLastDirectSource('');
+    setHardcopyView(false);
+    setEditingSubmissionId(null);
+  };
+
+  const handleModeSwitch = (newMode) => {
+    if (newMode === intakeMode) return;
+    setIntakeMode(newMode);
+    resetActiveWorkspace();
+  };
+
   const handleConsent = (accepted) => {
     stopGuidance();
     if (accepted) {
       setConsentStatus('accepted');
-      recordAudit(`Applicant ACCEPTED zero-storage voice consent (${PRIVACY_SCRIPTS[voiceLang].label})`);
+      recordAudit(`Citizen ACCEPTED zero-storage voice consent (${PRIVACY_SCRIPTS[voiceLang].label})`);
     } else {
       setConsentStatus('declined');
-      setDynamicFields([]);
-      setDetectedDocTitle('');
-      setEditingSubmissionId(null);
-      clearEphemeralMedia();
-      recordAudit('Applicant DECLINED consent — camera/upload locked & RAM cleared', 'Denied');
+      resetActiveWorkspace();
+      recordAudit('Citizen DECLINED consent — camera/upload locked & RAM cleared', 'Denied');
     }
   };
 
-  // Dynamically builds form boxes based ONLY on what is found in the scanned photo or document
-  const allocateDynamicFieldsFromText = (rawText) => {
-    const lines = rawText
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter((l) => l.length >= 2);
+  // Shared helper: Read file into volatile RAM as Base64, query Gemini 2.5 Flash JSON, and discard immediately
+  const callGeminiJson = async (file, promptText, responseSchema) => {
+    const activeKey = (geminiKey || '').trim();
+    if (!activeKey || activeKey === 'YOUR_GEMINI_API_KEY') {
+      throw new Error('Please add your Gemini API Key in Settings (Key icon at top right).');
+    }
 
-    const allocated = [];
-    const seenLabels = new Set();
+    const base64Data = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result.split(',')[1]);
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    });
 
-    const pushField = (label, value, isSensitive = false) => {
-      const cleanLabel = label.replace(/[:=-]+$/, '').trim();
-      const cleanVal = value.trim();
-      if (!cleanLabel || !cleanVal) return;
-      const key = cleanLabel.toLowerCase();
-      if (seenLabels.has(key)) return;
-      seenLabels.add(key);
+    const mimeType = file.type || 'image/jpeg';
 
-      allocated.push({
-        id: `fld_${Date.now()}_${allocated.length}`,
-        label: cleanLabel,
-        value: cleanVal,
-        status: cleanVal.length < 2 ? 'flagged' : 'verified',
-        isSensitive,
-      });
-    };
-
-    // 1. Parse explicit "Key: Value" or "Key - Value" lines present in the document
-    for (const line of lines) {
-      const kvMatch = line.match(/^([A-Za-z][A-Za-z0-9\s/().-]{1,32})\s*[:=-]\s*(.+)$/);
-      if (kvMatch) {
-        const lbl = kvMatch[1].trim();
-        const val = kvMatch[2].trim();
-        const sensitive = /id|aadhaar|uid|pan|account|passport/i.test(lbl);
-        pushField(lbl, val, sensitive);
+    const response = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${activeKey}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [
+            {
+              parts: [{ text: promptText }, { inline_data: { mime_type: mimeType, data: base64Data } }],
+            },
+          ],
+          generationConfig: {
+            response_mime_type: 'application/json',
+            response_schema: responseSchema,
+          },
+        }),
       }
+    );
+
+    if (!response.ok) {
+      throw new Error(`Gemini API Error (${response.status}). Verify your API key.`);
     }
 
-    // 2. Detect structured entities anywhere in the photo even if labels were cut off
-    const twelveDigitMatch = rawText.match(/\b\d{4}[\s-]?\d{4}[\s-]?\d{4}\b/);
-    if (twelveDigitMatch && !seenLabels.has('12-digit id number')) {
-      pushField('12-Digit ID Number', twelveDigitMatch[0].replace(/[\s-]/g, ''), true);
-    }
-
-    const phoneMatch = rawText.match(/(?:\+91[\s-]?)?\b[6-9]\d{9}\b/);
-    if (phoneMatch && !seenLabels.has('mobile number')) {
-      pushField('Mobile Number', phoneMatch[0].replace(/\D/g, '').slice(-10), false);
-    }
-
-    const dobMatch = rawText.match(/\b\d{2}[/-]\d{2}[/-]\d{4}\b/);
-    if (dobMatch && !seenLabels.has('date / dob')) {
-      pushField('Date / DOB', dobMatch[0], false);
-    }
-
-    const ifscMatch = rawText.match(/\b[A-Z]{4}0[A-Z0-9]{6}\b/);
-    if (ifscMatch && !seenLabels.has('ifsc code')) {
-      pushField('IFSC Code', ifscMatch[0], false);
-    }
-
-    // 3. If OCR read lines without colons (e.g., printed ID card lines), allocate each readable line as a field box
-    if (allocated.length === 0 && lines.length > 0) {
-      lines.slice(0, 8).forEach((line, idx) => {
-        const isNumId = /^\d{8,16}$/.test(line.replace(/\s+/g, ''));
-        pushField(`Extracted Field ${idx + 1}`, line, isNumId);
-      });
-    }
-
-    // Infer document title from the top header line if available
-    const firstHeader = lines.find((l) => !l.includes(':') && l.length >= 4 && l.length <= 45);
-    setDetectedDocTitle(firstHeader || 'Scanned Document Record');
-
-    return allocated;
+    const result = await response.json();
+    const rawJson = result.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
+    return JSON.parse(rawJson);
   };
 
-  const handleDocumentOrCameraInput = async (e, mode) => {
+  // =========================================================================
+  // FEATURE A: EXISTING DIRECT DOCUMENT-TO-FORM EXTRACTOR
+  // =========================================================================
+  const handleDirectDocumentScan = async (e, captureType) => {
     const file = e.target.files?.[0];
     if (!file || consentStatus !== 'accepted') return;
 
-    clearEphemeralMedia();
-    setExtracting(true);
-    setCaptureSource(mode);
-    setEphemeralFileName(
-      mode === 'camera'
-        ? `Camera_Scan_${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.jpg`
-        : file.name
-    );
+    setExtractingDirect(true);
     setEditingSubmissionId(null);
+    setHardcopyView(false);
 
-    let tempUrl = '';
-    if (mode === 'camera' || file.type.startsWith('image/')) {
-      tempUrl = URL.createObjectURL(file);
-      setCameraPreviewUrl(tempUrl);
-    }
-
-    let rawText = '';
     try {
-      if (file.type.startsWith('text/') || file.name.endsWith('.json') || file.name.endsWith('.csv')) {
-        rawText = await file.text();
-      } else if (mode === 'camera' || file.type.startsWith('image/')) {
-        const worker = await createWorker('eng');
-        const {
-          data: { text },
-        } = await worker.recognize(file);
-        await worker.terminate();
-        rawText = text || '';
-      }
+      const schema = {
+        type: 'OBJECT',
+        properties: {
+          documentTitle: { type: 'STRING' },
+          fields: {
+            type: 'ARRAY',
+            items: {
+              type: 'OBJECT',
+              properties: {
+                label: { type: 'STRING' },
+                value: { type: 'STRING' },
+                isSensitive: { type: 'BOOLEAN' },
+                needsReview: { type: 'BOOLEAN' },
+              },
+              required: ['label', 'value', 'isSensitive', 'needsReview'],
+            },
+          },
+        },
+        required: ['documentTitle', 'fields'],
+      };
+
+      const prompt =
+        'Extract all factual fields from this document or ID card. ' +
+        'Return a clean documentTitle and an array of fields with exact label, extracted value, ' +
+        'isSensitive (true if national ID, PAN, passport, or bank account number), and needsReview (true if blurry or uncertain). ' +
+        'Provide clear English labels while preserving exact names, numbers, and addresses.';
+
+      const parsed = await callGeminiJson(file, prompt, schema);
+      const docTitle = parsed.documentTitle || file.name || 'Scanned Document';
+      setDetectedFormTitle(docTitle);
+      setLastDirectSource(captureType === 'camera' ? 'Camera Photo' : file.name);
+
+      const allocated = (parsed.fields || []).map((item, idx) => ({
+        id: `fld_${Date.now()}_${idx}`,
+        label: item.label || `Field ${idx + 1}`,
+        value: item.value || '',
+        status: item.needsReview || !item.value?.trim() ? 'flagged' : 'verified',
+        isSensitive: Boolean(item.isSensitive),
+        sourceDoc: docTitle,
+      }));
+
+      setFormFields(allocated);
+      recordAudit(
+        captureType === 'camera'
+          ? `Direct Camera OCR allocated ${allocated.length} form boxes & purged photo`
+          : `Direct Upload "${file.name}" allocated ${allocated.length} form boxes & purged file`
+      );
     } catch (err) {
-      console.error('OCR extraction error:', err);
+      alert(err.message || 'Could not extract fields from document.');
+    } finally {
+      e.target.value = '';
+      setExtractingDirect(false);
     }
-
-    // Immediately purge file handle & preview URL from RAM
-    e.target.value = '';
-    if (tempUrl) {
-      URL.revokeObjectURL(tempUrl);
-      setCameraPreviewUrl('');
-    }
-
-    const generatedFields = allocateDynamicFieldsFromText(rawText);
-    setDynamicFields(generatedFields);
-    setExtracting(false);
-
-    recordAudit(
-      mode === 'camera'
-        ? `Camera photo OCR allocated ${generatedFields.length} dynamic fields & purged photo`
-        : `Uploaded "${file.name}" allocated ${generatedFields.length} dynamic fields & purged file`
-    );
   };
 
+  // =========================================================================
+  // FEATURE B: NEW BLANK PHYSICAL FORM -> REQUIRED DOCS -> HARDCOPY COPY-GUIDE
+  // =========================================================================
+  const handleBlankFormScan = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file || consentStatus !== 'accepted') return;
+
+    setScanningBlankForm(true);
+    setEditingSubmissionId(null);
+    setMergedDocCount(0);
+    setHardcopyView(false);
+
+    try {
+      const schema = {
+        type: 'OBJECT',
+        properties: {
+          formTitle: { type: 'STRING' },
+          requiredDocuments: {
+            type: 'ARRAY',
+            items: { type: 'STRING' },
+          },
+          formFields: {
+            type: 'ARRAY',
+            items: {
+              type: 'OBJECT',
+              properties: {
+                label: { type: 'STRING' },
+                isSensitive: { type: 'BOOLEAN' },
+                prefilledValue: { type: 'STRING' },
+              },
+              required: ['label', 'isSensitive'],
+            },
+          },
+        },
+        required: ['formTitle', 'requiredDocuments', 'formFields'],
+      };
+
+      const prompt =
+        'Analyze this photo of a blank physical paper application form. ' +
+        '1) Identify the exact formTitle printed at the top. ' +
+        '2) List every blank field label printed on this physical form in exact top-to-bottom order so a user can copy answers onto the hardcopy paper form later. ' +
+        '3) Determine which supporting documents the applicant must provide to fill out these fields (e.g., Government Photo ID, Income Certificate, Land Passbook, Bank Passbook, Marks Card). ' +
+        '4) If any field on the form already has handwriting or text filled in, include it in prefilledValue, otherwise leave prefilledValue empty.';
+
+      const parsed = await callGeminiJson(file, prompt, schema);
+      const title = parsed.formTitle || 'Physical Paper Form';
+      const reqDocs = parsed.requiredDocuments || ['Government Photo ID'];
+
+      setDetectedFormTitle(title);
+      setRequiredDocsList(reqDocs);
+
+      const allocatedBoxes = (parsed.formFields || []).map((f, idx) => {
+        const val = (f.prefilledValue || '').trim();
+        return {
+          id: `box_${Date.now()}_${idx}`,
+          label: f.label || `Box ${idx + 1}`,
+          value: val,
+          status: val ? 'verified' : 'flagged',
+          isSensitive: Boolean(f.isSensitive),
+          sourceDoc: val ? 'Already on Paper Form' : '',
+        };
+      });
+
+      setFormFields(allocatedBoxes);
+      recordAudit(`Scanned blank physical form "${title}" (${allocatedBoxes.length} boxes; photo purged)`);
+
+      if (reqDocs.length > 0) {
+        speakText(`Form detected: ${title}. Required documents: ${reqDocs.join(', ')}.`);
+      }
+    } catch (err) {
+      alert(err.message || 'Failed to read physical paper form.');
+    } finally {
+      e.target.value = '';
+      setScanningBlankForm(false);
+    }
+  };
+
+  const handleSupportingDocMerge = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file || consentStatus !== 'accepted' || formFields.length === 0) return;
+
+    setScanningSupportingDoc(true);
+
+    try {
+      const targetLabels = formFields.map((f) => f.label);
+      const schema = {
+        type: 'OBJECT',
+        properties: {
+          documentType: { type: 'STRING' },
+          matchedFields: {
+            type: 'ARRAY',
+            items: {
+              type: 'OBJECT',
+              properties: {
+                formLabel: { type: 'STRING' },
+                extractedValue: { type: 'STRING' },
+                uncertain: { type: 'BOOLEAN' },
+              },
+              required: ['formLabel', 'extractedValue', 'uncertain'],
+            },
+          },
+        },
+        required: ['documentType', 'matchedFields'],
+      };
+
+      const prompt =
+        `Extract details from this supporting document and map them ONLY to these exact physical form fields: ${JSON.stringify(targetLabels)}. ` +
+        'For each matching field where the document provides clear information, return formLabel (matching the exact label from the list), extractedValue, and uncertain (true if blurry or partially unreadable). ' +
+        'Do not invent values for fields not present in this document.';
+
+      const parsed = await callGeminiJson(file, prompt, schema);
+      const docType = parsed.documentType || file.name || 'Supporting Document';
+      const matches = parsed.matchedFields || [];
+
+      setFormFields((prev) =>
+        prev.map((field) => {
+          const hit = matches.find(
+            (m) => m.formLabel?.trim().toLowerCase() === field.label.trim().toLowerCase() && m.extractedValue?.trim()
+          );
+          if (!hit) return field;
+          return {
+            ...field,
+            value: hit.extractedValue.trim(),
+            status: hit.uncertain ? 'flagged' : 'verified',
+            sourceDoc: docType,
+          };
+        })
+      );
+
+      setMergedDocCount((c) => c + 1);
+      recordAudit(`Merged details from "${docType}" into physical form boxes & purged photo`);
+    } catch (err) {
+      alert(err.message || 'Could not extract details from supporting document.');
+    } finally {
+      e.target.value = '';
+      setScanningSupportingDoc(false);
+    }
+  };
+
+  // =========================================================================
+  // SHARED FIELD EDITING, HARDCOPY VIEW & SUPABASE PERSISTENCE
+  // =========================================================================
   const updateFieldValue = (id, newVal) => {
-    setDynamicFields((prev) =>
+    setFormFields((prev) =>
       prev.map((f) => (f.id === id ? { ...f, value: newVal, status: newVal.trim() ? 'verified' : 'flagged' } : f))
     );
   };
 
   const updateFieldLabel = (id, newLbl) => {
-    setDynamicFields((prev) => prev.map((f) => (f.id === id ? { ...f, label: newLbl } : f)));
+    setFormFields((prev) => prev.map((f) => (f.id === id ? { ...f, label: newLbl } : f)));
   };
 
   const toggleFieldFlag = (id) => {
-    setDynamicFields((prev) =>
+    setFormFields((prev) =>
       prev.map((f) => (f.id === id ? { ...f, status: f.status === 'flagged' ? 'verified' : 'flagged' } : f))
     );
   };
 
-  const removeDynamicField = (id) => {
-    setDynamicFields((prev) => prev.filter((f) => f.id !== id));
+  const removeFormField = (id) => {
+    setFormFields((prev) => prev.filter((f) => f.id !== id));
   };
 
   const handleAddCustomField = (e) => {
     e.preventDefault();
     if (!newFieldLabel.trim()) return;
-    const isSensitive = /id|aadhaar|uid|pan|account/i.test(newFieldLabel);
-    setDynamicFields((prev) => [
+    const isSensitive = /id|uid|pan|account|passport/i.test(newFieldLabel);
+    setFormFields((prev) => [
       ...prev,
       {
         id: `fld_${Date.now()}`,
@@ -428,42 +563,44 @@ export default function App() {
         value: newFieldValue.trim(),
         status: newFieldValue.trim() ? 'verified' : 'flagged',
         isSensitive,
+        sourceDoc: newFieldValue.trim() ? 'Manual Entry' : '',
       },
     ]);
-    if (!detectedDocTitle) setDetectedDocTitle('Assisted Citizen Form');
+    if (!detectedFormTitle) setDetectedFormTitle('Assisted Citizen Form');
     setNewFieldLabel('');
     setNewFieldValue('');
   };
 
-  const verifiedCount = dynamicFields.filter((f) => f.status === 'verified' && f.value.trim()).length;
-  const flaggedOrEmptyFields = dynamicFields.filter((f) => f.status === 'flagged' || !f.value.trim());
-  const isAllVerified = dynamicFields.length > 0 && flaggedOrEmptyFields.length === 0;
+  const verifiedCount = formFields.filter((f) => f.status === 'verified' && f.value.trim()).length;
+  const missingOrFlaggedFields = formFields.filter((f) => f.status === 'flagged' || !f.value.trim());
+  const isAllComplete = formFields.length > 0 && missingOrFlaggedFields.length === 0;
 
   const saveFormToSupabase = async () => {
-    if (dynamicFields.length === 0) return;
+    if (formFields.length === 0) return;
 
     const subId = editingSubmissionId || `FRM-${Math.floor(1000 + Math.random() * 9000)}`;
-    const primaryNameField = dynamicFields.find((f) => /name|applicant|student|beneficiary/i.test(f.label));
-    const applicantName = primaryNameField?.value || dynamicFields[0]?.value || 'Scanned Applicant';
+    const primaryName =
+      formFields.find((f) => /name|applicant|student|beneficiary/i.test(f.label))?.value ||
+      formFields[0]?.value ||
+      'Citizen Applicant';
 
     const leftSummary =
-      flaggedOrEmptyFields.map((f) => `${f.label} (${!f.value.trim() ? 'Empty' : 'Flagged'})`).join(', ') ||
-      'All Extracted Fields Verified';
-
-    const payloadObj = {};
-    dynamicFields.forEach((f) => {
-      payloadObj[f.label] = f.value;
-    });
+      missingOrFlaggedFields.map((f) => `${f.label} (${!f.value.trim() ? 'Missing' : 'Check Needed'})`).join(', ') ||
+      'All Fields Verified';
 
     const record = {
       id: subId,
-      applicant_name: applicantName,
-      scheme_type: detectedDocTitle || 'Dynamic Document Form',
+      applicant_name: primaryName,
+      scheme_type: detectedFormTitle || (intakeMode === 'hardcopy_copilot' ? 'Physical Hardcopy Form' : 'Scanned Document'),
       filled_count: verifiedCount,
-      total_fields: dynamicFields.length,
+      total_fields: formFields.length,
       missing_or_flagged: leftSummary,
       consent_language: PRIVACY_SCRIPTS[voiceLang].label,
-      form_payload: { fields: dynamicFields, summary: payloadObj },
+      form_payload: {
+        mode: intakeMode,
+        fields: formFields,
+        requiredDocs: requiredDocsList,
+      },
     };
 
     if (editingSubmissionId) {
@@ -474,7 +611,7 @@ export default function App() {
       } else {
         setOfflineQueue((prev) => [...prev.filter((x) => x.id !== subId), record]);
       }
-      recordAudit(`HITL Reviewer updated ${subId} (${verifiedCount}/${dynamicFields.length} verified)`);
+      recordAudit(`Updated form ${subId} (${verifiedCount}/${formFields.length} verified)`);
     } else {
       setSubmissions((prev) => [record, ...prev]);
       if (supabase) {
@@ -483,37 +620,21 @@ export default function App() {
       } else {
         setOfflineQueue((prev) => [record, ...prev]);
       }
-      recordAudit(`Saved ${subId} with ${dynamicFields.length} dynamic fields (0 photos/files stored)`);
+      recordAudit(`Saved ${subId} (${verifiedCount}/${formFields.length} verified; 0 photos stored)`);
     }
 
-    setEditingSubmissionId(null);
-    setDynamicFields([]);
-    setDetectedDocTitle('');
-    clearEphemeralMedia();
+    resetActiveWorkspace();
     setActiveTab('hitl');
   };
 
-  const openForHitlFix = (sub) => {
+  const openSavedRecord = (sub, openInHardcopyMode = false) => {
     setConsentStatus('accepted');
     setEditingSubmissionId(sub.id);
-    setDetectedDocTitle(sub.scheme_type || 'Dynamic Document Form');
-
-    if (Array.isArray(sub.form_payload?.fields)) {
-      setDynamicFields(sub.form_payload.fields);
-    } else {
-      const rebuilt = Object.entries(sub.form_payload || {})
-        .filter(([k]) => !k.startsWith('_'))
-        .map(([k, v], idx) => ({
-          id: `rebuilt_${idx}`,
-          label: k,
-          value: String(v || ''),
-          status: v ? 'verified' : 'flagged',
-          isSensitive: /id|aadhaar|uid/i.test(k),
-        }));
-      setDynamicFields(rebuilt);
-    }
-
-    clearEphemeralMedia();
+    setDetectedFormTitle(sub.scheme_type || 'Saved Form');
+    setIntakeMode(sub.form_payload?.mode || (openInHardcopyMode ? 'hardcopy_copilot' : 'doc_extract'));
+    setRequiredDocsList(sub.form_payload?.requiredDocs || []);
+    setFormFields(sub.form_payload?.fields || []);
+    setHardcopyView(openInHardcopyMode);
     setActiveTab('intake');
   };
 
@@ -521,7 +642,7 @@ export default function App() {
     setSubmissions((prev) => prev.filter((s) => s.id !== id));
     setOfflineQueue((prev) => prev.filter((s) => s.id !== id));
     if (supabase) await supabase.from('omni_form_submissions').delete().eq('id', id);
-    recordAudit(`Deleted form record ${id}`);
+    recordAudit(`Deleted record ${id}`);
   };
 
   const pendingHitlCount = submissions.filter((s) => s.filled_count < s.total_fields).length;
@@ -570,7 +691,7 @@ export default function App() {
           onClick={() => setShowSettings(true)}
           className={`w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl text-xs font-semibold border ${t.border} ${t.surfaceAlt}`}
         >
-          <Palette className={`w-4 h-4 ${t.accentText}`} /> UI & Supabase Settings
+          <Palette className={`w-4 h-4 ${t.accentText}`} /> API Keys & UI Setup
         </button>
       </aside>
 
@@ -584,7 +705,7 @@ export default function App() {
               <div className="font-bold text-sm leading-tight truncate">{workspaceName}</div>
               <div className="text-[10px]">
                 {dbStatus === 'live' ? (
-                  <span className="text-emerald-500 font-semibold">● Supabase Live • Zero-Doc-Storage</span>
+                  <span className="text-emerald-500 font-semibold">● Supabase Live • Zero-Photo-Storage</span>
                 ) : (
                   <span className="text-amber-500 font-medium">● Offline Cache Mode</span>
                 )}
@@ -601,7 +722,7 @@ export default function App() {
                 <CloudUpload className="w-3.5 h-3.5" /> Sync ({offlineQueue.length})
               </button>
             )}
-            <button onClick={syncFromCloud} className={`p-1.5 rounded-lg border ${t.border} ${t.surfaceAlt}`} title="Refresh">
+            <button onClick={syncFromCloud} className={`p-1.5 rounded-lg border ${t.border} ${t.surfaceAlt}`} title="Sync">
               <RefreshCw className={`w-3.5 h-3.5 ${dbStatus === 'syncing' ? 'animate-spin' : ''} ${t.accentText}`} />
             </button>
             <button
@@ -609,28 +730,40 @@ export default function App() {
               className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border ${
                 piiMasked ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-500' : 'bg-rose-500/10 border-rose-500/30 text-rose-500'
               }`}
+              title="Toggle Sensitive ID Masking"
             >
               {piiMasked ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-              <span className="hidden sm:inline">{piiMasked ? 'Verified ID Masked' : 'ID Visible'}</span>
+              <span className="hidden sm:inline">{piiMasked ? 'ID Masked' : 'ID Visible'}</span>
             </button>
-            <button onClick={() => setShowSettings(true)} className={`p-1.5 rounded-lg border ${t.border} ${t.surfaceAlt}`} title="Settings">
-              <Palette className={`w-3.5 h-3.5 ${t.accentText}`} />
+            <button onClick={() => setShowSettings(true)} className={`p-1.5 rounded-lg border ${t.border} ${t.surfaceAlt}`} title="API Keys & Settings">
+              <KeyRound className={`w-3.5 h-3.5 ${t.accentText}`} />
             </button>
           </div>
         </header>
 
         {showSettings && (
           <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
-            <div className={`${t.surface} border ${t.border} rounded-2xl max-w-md w-full p-5 space-y-4 shadow-2xl`}>
+            <div className={`${t.surface} border ${t.border} rounded-2xl max-w-md w-full p-5 space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto`}>
               <div className="flex items-center justify-between">
                 <h3 className="font-bold text-base flex items-center gap-2">
-                  <Database className={`w-4 h-4 ${t.accentText}`} /> UI & Supabase Settings
+                  <Database className={`w-4 h-4 ${t.accentText}`} /> AI, Supabase & UI Setup
                 </h3>
                 <button onClick={() => setShowSettings(false)} className={`p-1 rounded-lg ${t.muted}`}>
                   <X className="w-4 h-4" />
                 </button>
               </div>
               <div className="space-y-3 text-xs">
+                <div className={`p-3 rounded-xl border ${t.border} ${t.surfaceAlt} space-y-2`}>
+                  <div className="font-semibold text-indigo-400">Gemini Vision API Key</div>
+                  <input
+                    type="password"
+                    placeholder="AIzaSy..."
+                    value={geminiKey === 'YOUR_GEMINI_API_KEY' ? '' : geminiKey}
+                    onChange={(e) => setGeminiKey(e.target.value)}
+                    className={`w-full px-2.5 py-1.5 rounded-lg border ${t.border} ${t.surface} font-mono text-[11px]`}
+                  />
+                </div>
+
                 <div className="grid grid-cols-2 gap-2">
                   <input
                     type="text"
@@ -642,11 +775,12 @@ export default function App() {
                   <input
                     type="text"
                     value={reviewerName}
-                    onChange={(e) => setReviewerName(e.target.value || 'Reviewer')}
-                    placeholder="Reviewer Name"
+                    onChange={(e) => setReviewerName(e.target.value || 'Officer')}
+                    placeholder="Officer Name"
                     className={`px-3 py-2 rounded-lg border ${t.border} ${t.surfaceAlt}`}
                   />
                 </div>
+
                 <div className="grid grid-cols-3 gap-2">
                   {Object.entries(THEMES).map(([key, val]) => (
                     <button
@@ -660,6 +794,7 @@ export default function App() {
                     </button>
                   ))}
                 </div>
+
                 <div className={`p-3 rounded-xl border ${t.border} ${t.surfaceAlt} space-y-2`}>
                   <div className="font-semibold">Supabase Credentials</div>
                   <input
@@ -694,11 +829,11 @@ export default function App() {
         <main className="flex-1 p-4 md:p-6 max-w-4xl w-full mx-auto space-y-4">
           {activeTab === 'intake' && (
             <div className="space-y-4">
-              {/* 1. Voice Guidance & Consent */}
-              <div className={`${t.surface} border ${t.border} p-4 md:p-5 rounded-2xl space-y-3`}>
+              {/* Voice Privacy Consent */}
+              <div className={`${t.surface} border ${t.border} p-4 rounded-2xl space-y-3`}>
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h2 className="text-sm md:text-base font-bold flex items-center gap-2">
-                    <Volume2 className={`w-5 h-5 ${t.accentText}`} /> 1. Voice Guidance & Consent
+                  <h2 className="text-sm font-bold flex items-center gap-2">
+                    <Volume2 className={`w-4 h-4 ${t.accentText}`} /> Voice Privacy Consent (Zero-Storage)
                   </h2>
                   <select
                     value={voiceLang}
@@ -714,13 +849,13 @@ export default function App() {
                 </div>
 
                 <p className={`p-3 rounded-xl border ${t.border} ${t.surfaceAlt} text-xs ${t.muted}`}>
-                  {PRIVACY_SCRIPTS[voiceLang].guidanceText}
+                  {PRIVACY_SCRIPTS[voiceLang].privacyNotice}
                 </p>
 
                 <div className="flex flex-wrap items-center gap-2">
                   {!isSpeaking ? (
                     <button
-                      onClick={speakGuidance}
+                      onClick={() => speakText(PRIVACY_SCRIPTS[voiceLang].privacyNotice)}
                       className={`px-3.5 py-2 rounded-xl text-xs font-semibold text-white flex items-center gap-1.5 ${t.accentBg}`}
                     >
                       <Volume2 className="w-4 h-4" /> Listen Aloud
@@ -758,90 +893,233 @@ export default function App() {
                 </div>
               </div>
 
-              {/* 2. Choose: Upload Document OR Take Picture (Camera) */}
+              {/* Feature Mode Selector: Existing Extractor vs New Hardcopy Physical Form Copilot */}
               <div
-                className={`${t.surface} border ${t.border} p-4 md:p-5 rounded-2xl space-y-3 transition ${
+                className={`${t.surface} border ${t.border} p-2 rounded-2xl grid grid-cols-1 sm:grid-cols-2 gap-2 transition ${
                   consentStatus !== 'accepted' ? 'opacity-45 pointer-events-none' : ''
                 }`}
               >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h2 className="text-sm md:text-base font-bold flex items-center gap-2">
-                    <Sparkles className={`w-5 h-5 ${t.accentText}`} /> 2. Take Picture or Upload Document
-                  </h2>
-                  <span className="text-[11px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-500 font-semibold">
-                    Zero File/Photo Storage
-                  </span>
-                </div>
+                <button
+                  onClick={() => handleModeSwitch('doc_extract')}
+                  className={`p-3 rounded-xl text-left transition flex items-start gap-2.5 border ${
+                    intakeMode === 'doc_extract'
+                      ? `${t.accentSoft} font-semibold`
+                      : `border-transparent ${t.surfaceAlt} ${t.muted}`
+                  }`}
+                >
+                  <FileText className="w-4 h-4 mt-0.5 shrink-0" />
+                  <div>
+                    <div className="text-xs font-bold">Mode 1: Extract Info From Document</div>
+                    <div className="text-[11px] opacity-80">Snap or upload any document/ID to auto-allocate form boxes</div>
+                  </div>
+                </button>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <label
-                    className={`cursor-pointer p-4 rounded-xl border-2 border-dashed ${t.border} hover:border-indigo-500 ${t.surfaceAlt} flex flex-col items-center justify-center text-center gap-1.5 transition`}
-                  >
-                    <div className={`h-10 w-10 rounded-full ${t.accentBg} text-white flex items-center justify-center`}>
-                      <Camera className="w-5 h-5" />
-                    </div>
-                    <div className="text-xs font-bold">
-                      {extracting && captureSource === 'camera' ? 'Reading Photo via OCR...' : 'Take Picture (Camera)'}
-                    </div>
-                    <div className={`text-[11px] ${t.muted}`}>Allocates form boxes directly from photo</div>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      capture="environment"
-                      className="hidden"
-                      onChange={(e) => handleDocumentOrCameraInput(e, 'camera')}
-                    />
-                  </label>
+                <button
+                  onClick={() => handleModeSwitch('hardcopy_copilot')}
+                  className={`p-3 rounded-xl text-left transition flex items-start gap-2.5 border ${
+                    intakeMode === 'hardcopy_copilot'
+                      ? `${t.accentSoft} font-semibold`
+                      : `border-transparent ${t.surfaceAlt} ${t.muted}`
+                  }`}
+                >
+                  <FileScan className="w-4 h-4 mt-0.5 shrink-0" />
+                  <div>
+                    <div className="text-xs font-bold">Mode 2: Hardcopy Physical Form Copilot</div>
+                    <div className="text-[11px] opacity-80">Scan blank paper form → see needed docs → fill & copy to hardcopy</div>
+                  </div>
+                </button>
+              </div>
 
-                  <label
-                    className={`cursor-pointer p-4 rounded-xl border-2 border-dashed ${t.border} hover:border-indigo-500 ${t.surfaceAlt} flex flex-col items-center justify-center text-center gap-1.5 transition`}
-                  >
-                    <div className={`h-10 w-10 rounded-full ${t.accentSoft} border flex items-center justify-center`}>
-                      <Upload className="w-5 h-5" />
-                    </div>
-                    <div className="text-xs font-bold">
-                      {extracting && captureSource === 'file' ? 'Reading Document...' : 'Upload Document'}
-                    </div>
-                    <div className={`text-[11px] ${t.muted}`}>Allocates form boxes from image, text, or CSV</div>
-                    <input
-                      type="file"
-                      accept="image/*,.txt,.csv,.json"
-                      className="hidden"
-                      onChange={(e) => handleDocumentOrCameraInput(e, 'file')}
-                    />
-                  </label>
-                </div>
+              {/* =============================================================== */}
+              {/* MODE 1 UI: DIRECT DOCUMENT-TO-FORM EXTRACTOR (EXISTING FEATURE) */}
+              {/* =============================================================== */}
+              {intakeMode === 'doc_extract' && (
+                <div
+                  className={`${t.surface} border ${t.border} p-4 md:p-5 rounded-2xl space-y-3 transition ${
+                    consentStatus !== 'accepted' ? 'opacity-45 pointer-events-none' : ''
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h2 className="text-sm md:text-base font-bold flex items-center gap-2">
+                      <Sparkles className={`w-5 h-5 ${t.accentText}`} /> Scan or Upload Document to Auto-Create Form
+                    </h2>
+                    <span className="text-[11px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-500 font-semibold">
+                      Zero Photo Storage
+                    </span>
+                  </div>
 
-                {cameraPreviewUrl && (
-                  <div className={`p-2.5 rounded-xl border ${t.border} ${t.surfaceAlt} flex items-center justify-between gap-3`}>
-                    <div className="flex items-center gap-2.5">
-                      <img src={cameraPreviewUrl} alt="Ephemeral scan" className="h-12 w-12 object-cover rounded-lg border border-slate-700" />
-                      <div className="text-[11px]">
-                        <div className="font-semibold text-amber-400">Extracting text from photo in RAM...</div>
-                        <div className={t.muted}>Image will be purged immediately once boxes populate</div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <label
+                      className={`cursor-pointer p-4 rounded-xl border-2 border-dashed ${t.border} hover:border-indigo-500 ${t.surfaceAlt} flex flex-col items-center justify-center text-center gap-1.5 transition`}
+                    >
+                      <div className={`h-10 w-10 rounded-full ${t.accentBg} text-white flex items-center justify-center`}>
+                        <Camera className="w-5 h-5" />
                       </div>
-                    </div>
-                    <label className="cursor-pointer px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-slate-800 text-slate-200 flex items-center gap-1">
-                      <RotateCcw className="w-3 h-3" /> Retake
+                      <div className="text-xs font-bold">
+                        {extractingDirect ? 'Extracting Info...' : 'Take Picture (Camera)'}
+                      </div>
+                      <div className={`text-[11px] ${t.muted}`}>Snap ID card, bill, or certificate</div>
                       <input
                         type="file"
                         accept="image/*"
                         capture="environment"
                         className="hidden"
-                        onChange={(e) => handleDocumentOrCameraInput(e, 'camera')}
+                        onChange={(e) => handleDirectDocumentScan(e, 'camera')}
+                      />
+                    </label>
+
+                    <label
+                      className={`cursor-pointer p-4 rounded-xl border-2 border-dashed ${t.border} hover:border-indigo-500 ${t.surfaceAlt} flex flex-col items-center justify-center text-center gap-1.5 transition`}
+                    >
+                      <div className={`h-10 w-10 rounded-full ${t.accentSoft} border flex items-center justify-center`}>
+                        <Upload className="w-5 h-5" />
+                      </div>
+                      <div className="text-xs font-bold">Upload Document</div>
+                      <div className={`text-[11px] ${t.muted}`}>Upload document image or PDF</div>
+                      <input
+                        type="file"
+                        accept="image/*,.pdf"
+                        className="hidden"
+                        onChange={(e) => handleDirectDocumentScan(e, 'file')}
                       />
                     </label>
                   </div>
-                )}
 
-                {ephemeralFileName && !extracting && (
-                  <div className="text-[11px] text-emerald-500 font-medium">
-                    ✓ Allocated {dynamicFields.length} form boxes from "{ephemeralFileName}" — source image/file deleted.
+                  {lastDirectSource && !extractingDirect && (
+                    <div className="text-[11px] text-emerald-500 font-medium">
+                      ✓ Extracted {formFields.length} boxes from "{lastDirectSource}" — original file purged.
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* =============================================================== */}
+              {/* MODE 2 UI: BLANK PHYSICAL FORM -> REQUIRED DOCS -> COPY-GUIDE   */}
+              {/* =============================================================== */}
+              {intakeMode === 'hardcopy_copilot' && (
+                <>
+                  {/* Step 1: Scan Blank Physical Form */}
+                  <div
+                    className={`${t.surface} border ${t.border} p-4 md:p-5 rounded-2xl space-y-3 transition ${
+                      consentStatus !== 'accepted' ? 'opacity-45 pointer-events-none' : ''
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h2 className="text-sm md:text-base font-bold flex items-center gap-2">
+                        <FileScan className={`w-5 h-5 ${t.accentText}`} /> Step 1: Take Photo of Blank Physical Form
+                      </h2>
+                      <span className="text-[11px] px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-400 font-semibold">
+                        Detects Boxes & Needed Docs
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <label
+                        className={`cursor-pointer p-4 rounded-xl border-2 border-dashed ${t.border} hover:border-indigo-500 ${t.surfaceAlt} flex flex-col items-center justify-center text-center gap-1.5 transition`}
+                      >
+                        <div className={`h-10 w-10 rounded-full ${t.accentBg} text-white flex items-center justify-center`}>
+                          <Camera className="w-5 h-5" />
+                        </div>
+                        <div className="text-xs font-bold">
+                          {scanningBlankForm ? 'Reading Paper Form...' : 'Snap Blank Paper Form'}
+                        </div>
+                        <div className={`text-[11px] ${t.muted}`}>AI reads the physical form & lists required documents</div>
+                        <input type="file" accept="image/*" capture="environment" className="hidden" onChange={handleBlankFormScan} />
+                      </label>
+
+                      <label
+                        className={`cursor-pointer p-4 rounded-xl border-2 border-dashed ${t.border} hover:border-indigo-500 ${t.surfaceAlt} flex flex-col items-center justify-center text-center gap-1.5 transition`}
+                      >
+                        <div className={`h-10 w-10 rounded-full ${t.accentSoft} border flex items-center justify-center`}>
+                          <Upload className="w-5 h-5" />
+                        </div>
+                        <div className="text-xs font-bold">Upload Blank Form Photo</div>
+                        <div className={`text-[11px] ${t.muted}`}>Upload an image or scan of the application form</div>
+                        <input type="file" accept="image/*,.pdf" className="hidden" onChange={handleBlankFormScan} />
+                      </label>
+                    </div>
+
+                    {/* Required Documents Checklist Detected From Physical Form */}
+                    {requiredDocsList.length > 0 && (
+                      <div className="p-3.5 rounded-xl border border-indigo-500/30 bg-indigo-500/10 space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-indigo-300">
+                            Required Documents for "{detectedFormTitle}":
+                          </span>
+                          <button
+                            onClick={() =>
+                              speakText(`To fill ${detectedFormTitle}, please provide: ${requiredDocsList.join(', ')}.`)
+                            }
+                            className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-indigo-600 text-white flex items-center gap-1"
+                          >
+                            <Volume2 className="w-3 h-3" /> Read Aloud
+                          </button>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {requiredDocsList.map((doc, i) => (
+                            <span
+                              key={i}
+                              className="px-2.5 py-1 rounded-lg text-xs font-medium bg-slate-900/80 border border-indigo-500/30 text-slate-100"
+                            >
+                              {i + 1}. {doc}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   </div>
-                )}
-              </div>
 
-              {/* 3. Dynamically Allocated Form Boxes (No Compulsory Fields) */}
+                  {/* Step 2: Upload/Snap Required Documents to Fill the Paper Form */}
+                  {formFields.length > 0 && (
+                    <div className={`${t.surface} border ${t.border} p-4 md:p-5 rounded-2xl space-y-3`}>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h2 className="text-sm md:text-base font-bold flex items-center gap-2">
+                          <Sparkles className={`w-5 h-5 ${t.accentText}`} /> Step 2: Scan Required Documents to Fill Form
+                        </h2>
+                        {mergedDocCount > 0 && (
+                          <span className="text-[11px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-500 font-semibold">
+                            {mergedDocCount} Doc(s) Merged • 0 Stored
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <label
+                          className={`cursor-pointer p-3.5 rounded-xl border ${t.border} hover:border-emerald-500 ${t.surfaceAlt} flex items-center gap-3 transition`}
+                        >
+                          <div className="h-9 w-9 rounded-lg bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                            <Camera className="w-4 h-4" />
+                          </div>
+                          <div>
+                            <div className="text-xs font-bold">
+                              {scanningSupportingDoc ? 'Filling Boxes...' : 'Take Photo of Required Doc'}
+                            </div>
+                            <div className={`text-[11px] ${t.muted}`}>Snap ID, certificate, or passbook (can scan multiple)</div>
+                          </div>
+                          <input type="file" accept="image/*" capture="environment" className="hidden" onChange={handleSupportingDocMerge} />
+                        </label>
+
+                        <label
+                          className={`cursor-pointer p-3.5 rounded-xl border ${t.border} hover:border-emerald-500 ${t.surfaceAlt} flex items-center gap-3 transition`}
+                        >
+                          <div className={`h-9 w-9 rounded-lg ${t.accentSoft} border flex items-center justify-center shrink-0`}>
+                            <Upload className="w-4 h-4" />
+                          </div>
+                          <div>
+                            <div className="text-xs font-bold">Upload Required Doc</div>
+                            <div className={`text-[11px] ${t.muted}`}>Upload document photo or PDF</div>
+                          </div>
+                          <input type="file" accept="image/*,.pdf" className="hidden" onChange={handleSupportingDocMerge} />
+                        </label>
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+
+              {/* =============================================================== */}
+              {/* SHARED DYNAMIC FORM BOXES + HARDCOPY COPY-GUIDE VIEW            */}
+              {/* =============================================================== */}
               <div
                 className={`${t.surface} border ${t.border} p-4 md:p-5 rounded-2xl space-y-4 ${
                   consentStatus !== 'accepted' ? 'opacity-45 pointer-events-none' : ''
@@ -850,35 +1128,83 @@ export default function App() {
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h2 className="text-sm md:text-base font-bold flex items-center gap-2">
-                      <UserCog className={`w-5 h-5 ${t.accentText}`} />
-                      {editingSubmissionId ? `3. Fixing ${editingSubmissionId} (HITL)` : '3. Document-Allocated Form & HITL Review'}
+                      <ClipboardCheck className={`w-5 h-5 ${t.accentText}`} />
+                      {hardcopyView
+                        ? `Hardcopy Copy-Guide: ${detectedFormTitle}`
+                        : editingSubmissionId
+                        ? `Editing ${editingSubmissionId} (HITL)`
+                        : 'Form Fields & Hardcopy Copy-Guide'}
                     </h2>
-                    {detectedDocTitle && (
-                      <div className={`text-[11px] ${t.muted} mt-0.5`}>Detected Record: {detectedDocTitle}</div>
+                    {detectedFormTitle && !hardcopyView && (
+                      <div className={`text-[11px] ${t.muted} mt-0.5`}>Form: {detectedFormTitle}</div>
                     )}
                   </div>
 
-                  {dynamicFields.length > 0 && (
-                    <div className="flex items-center gap-1.5 text-[11px] font-semibold">
-                      <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-500">
-                        {verifiedCount}/{dynamicFields.length} Verified
-                      </span>
-                      {flaggedOrEmptyFields.length > 0 && (
-                        <span className="px-2 py-0.5 rounded bg-amber-500/15 text-amber-500">
-                          {flaggedOrEmptyFields.length} Needs Attention
-                        </span>
-                      )}
-                    </div>
+                  {formFields.length > 0 && (
+                    <button
+                      onClick={() => setHardcopyView(!hardcopyView)}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition ${
+                        hardcopyView ? 'bg-emerald-600 text-white border-emerald-500' : `${t.accentSoft}`
+                      }`}
+                    >
+                      {hardcopyView ? 'Switch to Edit Boxes' : 'View Hardcopy Copy-Guide'}
+                    </button>
                   )}
                 </div>
 
-                {dynamicFields.length === 0 ? (
+                {formFields.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold">
+                    <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-500">
+                      {verifiedCount}/{formFields.length} Filled
+                    </span>
+                    {missingOrFlaggedFields.length > 0 && (
+                      <span className="px-2 py-0.5 rounded bg-amber-500/15 text-amber-500">
+                        {missingOrFlaggedFields.length} Empty / Needs Review
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                {formFields.length === 0 ? (
                   <div className={`p-5 rounded-xl border border-dashed ${t.border} ${t.surfaceAlt} text-center text-xs ${t.muted}`}>
-                    No compulsory boxes shown. Take a photo or upload a document above to automatically allocate form boxes from its contents—or add a custom field below.
+                    {intakeMode === 'hardcopy_copilot'
+                      ? 'Scan a blank physical paper form in Step 1 above to detect its boxes and required documents.'
+                      : 'Take a photo or upload a document above to dynamically allocate form boxes—or add a custom field below.'}
+                  </div>
+                ) : hardcopyView ? (
+                  /* Numbered Hardcopy Mirror View for Easy Writing onto Paper */
+                  <div className={`rounded-xl border ${t.border} divide-y divide-slate-800 overflow-hidden`}>
+                    {formFields.map((field, index) => {
+                      const isEmpty = !field.value.trim();
+                      const shouldMask = Boolean(field.isSensitive && piiMasked && !isEmpty && field.value.length >= 4);
+                      const displayVal = shouldMask ? `XXXX-XXXX-${field.value.slice(-4)}` : field.value;
+
+                      return (
+                        <div
+                          key={field.id}
+                          className={`p-3.5 ${t.surfaceAlt} flex flex-col sm:flex-row sm:items-center justify-between gap-1.5`}
+                        >
+                          <div className="text-xs">
+                            <span className={`font-mono font-bold mr-2 ${t.accentText}`}>Box {index + 1}.</span>
+                            <span className="font-semibold">{field.label}</span>
+                          </div>
+                          <div className="text-sm font-bold">
+                            {isEmpty ? (
+                              <span className="text-amber-400 text-xs font-normal italic">[Empty — missing from uploaded docs]</span>
+                            ) : (
+                              <span className="px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-300">
+                                {displayVal}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 ) : (
+                  /* Editable HITL Grid View */
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {dynamicFields.map((field) => {
+                    {formFields.map((field, index) => {
                       const isFlagged = field.status === 'flagged' || !field.value.trim();
                       const shouldMask = Boolean(field.isSensitive && piiMasked && !isFlagged && field.value.length >= 4);
                       const displayVal = shouldMask ? `XXXX-XXXX-${field.value.slice(-4)}` : field.value;
@@ -891,12 +1217,15 @@ export default function App() {
                           } ${t.surfaceAlt} space-y-1.5`}
                         >
                           <div className="flex items-center justify-between gap-1 text-[11px]">
-                            <input
-                              type="text"
-                              value={field.label}
-                              onChange={(e) => updateFieldLabel(field.id, e.target.value)}
-                              className="font-semibold bg-transparent focus:outline-none w-full"
-                            />
+                            <div className="flex items-center gap-1 w-full min-w-0">
+                              <span className={`font-mono font-bold shrink-0 ${t.accentText}`}>#{index + 1}</span>
+                              <input
+                                type="text"
+                                value={field.label}
+                                onChange={(e) => updateFieldLabel(field.id, e.target.value)}
+                                className="font-semibold bg-transparent focus:outline-none w-full truncate"
+                              />
+                            </div>
                             <div className="flex items-center gap-1 shrink-0">
                               <button
                                 type="button"
@@ -904,14 +1233,13 @@ export default function App() {
                                 className={`px-1.5 py-0.5 rounded text-[10px] font-semibold flex items-center gap-0.5 ${
                                   isFlagged ? 'bg-amber-500/20 text-amber-400' : 'bg-emerald-500/15 text-emerald-500'
                                 }`}
-                                title="Toggle Flagged / Verified"
                               >
                                 <Flag className="w-2.5 h-2.5" />
-                                {isFlagged ? 'Flagged' : 'OK'}
+                                {isFlagged ? 'Check' : 'OK'}
                               </button>
                               <button
                                 type="button"
-                                onClick={() => removeDynamicField(field.id)}
+                                onClick={() => removeFormField(field.id)}
                                 className={`p-0.5 ${t.muted} hover:text-rose-500`}
                                 title="Remove Box"
                               >
@@ -924,49 +1252,54 @@ export default function App() {
                             type="text"
                             value={displayVal}
                             readOnly={shouldMask}
-                            placeholder="Enter or fix extracted detail..."
+                            placeholder="Scan document or type answer..."
                             onChange={(e) => updateFieldValue(field.id, e.target.value)}
                             className={`w-full px-2.5 py-1.5 rounded-lg border ${t.border} ${t.surface} text-xs focus:outline-none`}
                           />
+                          {field.sourceDoc && (
+                            <div className="text-[10px] text-emerald-500/80 truncate">Source: {field.sourceDoc}</div>
+                          )}
                         </div>
                       );
                     })}
                   </div>
                 )}
 
-                {/* Add Missing Field Bar for HITL Reviewer */}
-                <form onSubmit={handleAddCustomField} className="flex flex-col sm:flex-row gap-2 pt-1">
-                  <input
-                    type="text"
-                    value={newFieldLabel}
-                    onChange={(e) => setNewFieldLabel(e.target.value)}
-                    placeholder="Add missing field name (e.g., Village)"
-                    className={`flex-1 px-3 py-2 rounded-xl border ${t.border} ${t.surfaceAlt} text-xs`}
-                  />
-                  <input
-                    type="text"
-                    value={newFieldValue}
-                    onChange={(e) => setNewFieldValue(e.target.value)}
-                    placeholder="Value (leave blank to flag as missing)"
-                    className={`flex-1 px-3 py-2 rounded-xl border ${t.border} ${t.surfaceAlt} text-xs`}
-                  />
-                  <button
-                    type="submit"
-                    className={`px-3.5 py-2 rounded-xl text-xs font-semibold border ${t.border} ${t.surfaceAlt} flex items-center justify-center gap-1`}
-                  >
-                    <Plus className="w-3.5 h-3.5" /> Add Box
-                  </button>
-                </form>
+                {/* Add Extra Field Box Bar */}
+                {!hardcopyView && (
+                  <form onSubmit={handleAddCustomField} className="flex flex-col sm:flex-row gap-2 pt-1">
+                    <input
+                      type="text"
+                      value={newFieldLabel}
+                      onChange={(e) => setNewFieldLabel(e.target.value)}
+                      placeholder="Add extra box label (e.g., Village)"
+                      className={`flex-1 px-3 py-2 rounded-xl border ${t.border} ${t.surfaceAlt} text-xs`}
+                    />
+                    <input
+                      type="text"
+                      value={newFieldValue}
+                      onChange={(e) => setNewFieldValue(e.target.value)}
+                      placeholder="Value (optional)"
+                      className={`flex-1 px-3 py-2 rounded-xl border ${t.border} ${t.surfaceAlt} text-xs`}
+                    />
+                    <button
+                      type="submit"
+                      className={`px-3.5 py-2 rounded-xl text-xs font-semibold border ${t.border} ${t.surfaceAlt} flex items-center justify-center gap-1`}
+                    >
+                      <Plus className="w-3.5 h-3.5" /> Add Box
+                    </button>
+                  </form>
+                )}
 
-                {dynamicFields.length > 0 && (
+                {formFields.length > 0 && (
                   <button
                     onClick={saveFormToSupabase}
                     className={`w-full sm:w-auto px-5 py-2.5 rounded-xl text-xs font-semibold text-white flex items-center justify-center gap-2 ${
-                      isAllVerified ? 'bg-emerald-600 hover:bg-emerald-500' : t.accentBg
+                      isAllComplete ? 'bg-emerald-600 hover:bg-emerald-500' : t.accentBg
                     }`}
                   >
                     <CheckSquare className="w-4 h-4" />
-                    {isAllVerified ? 'Save Verified Form (Zero Photos Stored)' : 'Save Form & Send Flagged Boxes to HITL'}
+                    {isAllComplete ? 'Save Verified Form (Zero Photos Stored)' : 'Save Form & Send Incomplete Boxes to HITL'}
                   </button>
                 )}
               </div>
@@ -978,27 +1311,27 @@ export default function App() {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h2 className="text-base font-bold flex items-center gap-2">
-                    <UserCog className={`w-5 h-5 ${t.accentText}`} /> Human-in-the-Loop Form Queue
+                    <UserCog className={`w-5 h-5 ${t.accentText}`} /> Human-in-the-Loop & Saved Hardcopy Guides
                   </h2>
                   <p className={`text-xs ${t.muted} mt-0.5`}>
-                    Stores only the dynamically extracted fields & what is left flagged/empty—never the source photo.
+                    Reopen any record to edit flagged boxes or view its numbered Hardcopy Copy-Guide.
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
                   {offlineQueue.length > 0 && (
                     <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-rose-500/15 text-rose-400 flex items-center gap-1">
-                      <WifiOff className="w-3 h-3" /> {offlineQueue.length} Queued Offline
+                      <WifiOff className="w-3 h-3" /> {offlineQueue.length} Offline
                     </span>
                   )}
                   <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-500">
-                    {pendingHitlCount} Need Review
+                    {pendingHitlCount} Incomplete
                   </span>
                 </div>
               </div>
 
               {submissions.length === 0 ? (
                 <div className={`p-6 text-center rounded-xl border ${t.border} ${t.surfaceAlt} text-xs ${t.muted}`}>
-                  No forms saved yet. Go to <strong>1. Scan & Form</strong> to take a picture or upload a document.
+                  No forms saved yet. Go to <strong>1. Scan & Form</strong> to scan a document or a blank physical form.
                 </div>
               ) : (
                 <div className="space-y-2.5">
@@ -1017,23 +1350,29 @@ export default function App() {
                               complete ? 'bg-emerald-500/15 text-emerald-500' : 'bg-amber-500/15 text-amber-500'
                             }`}
                           >
-                            {sub.filled_count}/{sub.total_fields} Verified
+                            {sub.filled_count}/{sub.total_fields} Filled
                           </span>
                         </div>
 
                         <div className="text-xs">
-                          <span className={t.muted}>Status / What Is Left: </span>
+                          <span className={t.muted}>Status / Missing: </span>
                           <span className={complete ? 'text-emerald-500 font-medium' : 'text-amber-400 font-medium'}>
                             {sub.missing_or_flagged}
                           </span>
                         </div>
 
-                        <div className="flex items-center gap-2 pt-1">
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
                           <button
-                            onClick={() => openForHitlFix(sub)}
+                            onClick={() => openSavedRecord(sub, true)}
+                            className="px-3 py-1.5 rounded-lg text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-500"
+                          >
+                            Hardcopy Copy-Guide
+                          </button>
+                          <button
+                            onClick={() => openSavedRecord(sub, false)}
                             className={`px-3 py-1.5 rounded-lg text-xs font-semibold text-white ${t.accentBg}`}
                           >
-                            {complete ? 'Inspect / Edit Boxes' : 'Fix Flagged & Missing Boxes'}
+                            Edit / Fix Boxes
                           </button>
                           <button
                             onClick={() => deleteSubmission(sub.id)}
@@ -1057,7 +1396,7 @@ export default function App() {
                 <h2 className="text-base font-bold flex items-center gap-2">
                   <ShieldCheck className={`w-5 h-5 ${t.accentText}`} /> Zero-Storage & Consent Audit Log
                 </h2>
-                <span className="text-[11px] text-emerald-500 font-semibold">0 Files/Photos Stored</span>
+                <span className="text-[11px] text-emerald-500 font-semibold">0 Photos Stored</span>
               </div>
 
               <div className="space-y-2">
