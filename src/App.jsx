@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { createClient } from '@supabase/supabase-js';
 import { TextToSpeech } from '@capacitor-community/text-to-speech';
+import LiveCvCamera from './components/LiveCvCamera';
+import CustomFormModal from './components/CustomFormModal';
 import {
   FileCheck2,
   UserCog,
@@ -27,7 +29,9 @@ import {
   FileScan,
   ClipboardCheck,
   KeyRound,
-  FileText
+  FileText,
+  ScanLine,
+  Printer,
 } from 'lucide-react';
 
 const DEFAULT_SUPABASE_URL = 'https://lqtujjntgavgadnbgfyj.supabase.co';
@@ -95,6 +99,10 @@ const PRIVACY_SCRIPTS = {
 };
 
 export default function App() {
+  const [cvTargetMode, setCvTargetMode] = useState(null); // 'direct' | 'blank' | 'supporting' | null
+  const [showCustomModal, setShowCustomModal] = useState(false);
+  const [printRecord, setPrintRecord] = useState(null);
+
   const [workspaceName, setWorkspaceName] = useState(() => localStorage.getItem('of_name') || 'OMNI FLOW');
   const [reviewerName, setReviewerName] = useState(() => localStorage.getItem('of_op') || 'Field Officer');
   const [themeKey, setThemeKey] = useState(() => localStorage.getItem('of_theme') || 'obsidian');
@@ -128,36 +136,27 @@ export default function App() {
   const [activeTab, setActiveTab] = useState('intake');
   const [piiMasked, setPiiMasked] = useState(true);
 
-  // Mode Switcher inside Intake Tab:
-  // 'doc_extract' = Existing Direct Document-to-Form Extractor
-  // 'hardcopy_copilot' = New Blank Physical Form -> Required Docs -> Hardcopy Copy-Guide
   const [intakeMode, setIntakeMode] = useState('doc_extract');
 
-  // Voice & Consent State
   const [voiceLang, setVoiceLang] = useState('en-IN');
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [consentStatus, setConsentStatus] = useState('pending');
 
-  // Shared Dynamic Form State
-  // Item: { id, label, value, status: 'verified' | 'flagged', isSensitive, sourceDoc }
   const [formFields, setFormFields] = useState([]);
   const [detectedFormTitle, setDetectedFormTitle] = useState('');
   const [newFieldLabel, setNewFieldLabel] = useState('');
   const [newFieldValue, setNewFieldValue] = useState('');
   const [editingSubmissionId, setEditingSubmissionId] = useState(null);
 
-  // Direct Document Extractor State (Mode A)
   const [extractingDirect, setExtractingDirect] = useState(false);
   const [lastDirectSource, setLastDirectSource] = useState('');
 
-  // Physical Form Copilot State (Mode B)
   const [scanningBlankForm, setScanningBlankForm] = useState(false);
   const [requiredDocsList, setRequiredDocsList] = useState([]);
   const [scanningSupportingDoc, setScanningSupportingDoc] = useState(false);
   const [mergedDocCount, setMergedDocCount] = useState(0);
   const [hardcopyView, setHardcopyView] = useState(false);
 
-  // Saved Submissions, Offline Queue & Audit Logs
   const [submissions, setSubmissions] = useState(() => {
     try {
       return JSON.parse(localStorage.getItem('of_cached_subs') || '[]');
@@ -173,7 +172,7 @@ export default function App() {
     }
   });
   const [auditLogs, setAuditLogs] = useState([
-    { logged_at: 'Ready', actor: 'System', event: 'Dual-Mode Zero-Storage Form Engine & Hardcopy Copilot Active', status: 'Allowed' },
+    { logged_at: 'Ready', actor: 'System', event: 'Dual-Mode Zero-Storage Form Engine & Live CV Scanner Active', status: 'Allowed' },
   ]);
 
   useEffect(() => {
@@ -250,6 +249,21 @@ export default function App() {
     if ('speechSynthesis' in window) window.speechSynthesis.cancel();
   };
 
+  const readBackSummary = () => {
+    const filledSummary = formFields
+      .filter((f) => f.value.trim())
+      .map((f) => {
+        if (f.isSensitive && piiMasked && f.value.length >= 4) {
+          return `${f.label}: ending in ${f.value.slice(-4)}`;
+        }
+        return `${f.label}: ${f.value}`;
+      })
+      .join('. ');
+    if (filledSummary) {
+      speakText(`Form summary for ${detectedFormTitle || 'your form'}. ${filledSummary}`);
+    }
+  };
+
   const resetActiveWorkspace = () => {
     setFormFields([]);
     setDetectedFormTitle('');
@@ -278,7 +292,6 @@ export default function App() {
     }
   };
 
-  // Shared helper: Read file into volatile RAM as Base64, query Gemini 2.5 Flash JSON, and discard immediately
   const callGeminiJson = async (file, promptText, responseSchema) => {
     const activeKey = (geminiKey || '').trim();
     if (!activeKey || activeKey === 'YOUR_GEMINI_API_KEY') {
@@ -322,9 +335,6 @@ export default function App() {
     return JSON.parse(rawJson);
   };
 
-  // =========================================================================
-  // FEATURE A: EXISTING DIRECT DOCUMENT-TO-FORM EXTRACTOR
-  // =========================================================================
   const handleDirectDocumentScan = async (e, captureType) => {
     const file = e.target.files?.[0];
     if (!file || consentStatus !== 'accepted') return;
@@ -389,9 +399,6 @@ export default function App() {
     }
   };
 
-  // =========================================================================
-  // FEATURE B: NEW BLANK PHYSICAL FORM -> REQUIRED DOCS -> HARDCOPY COPY-GUIDE
-  // =========================================================================
   const handleBlankFormScan = async (e) => {
     const file = e.target.files?.[0];
     if (!file || consentStatus !== 'accepted') return;
@@ -528,9 +535,6 @@ export default function App() {
     }
   };
 
-  // =========================================================================
-  // SHARED FIELD EDITING, HARDCOPY VIEW & SUPABASE PERSISTENCE
-  // =========================================================================
   const updateFieldValue = (id, newVal) => {
     setFormFields((prev) =>
       prev.map((f) => (f.id === id ? { ...f, value: newVal, status: newVal.trim() ? 'verified' : 'flagged' } : f))
@@ -655,7 +659,7 @@ export default function App() {
 
   return (
     <div className={`min-h-screen ${t.bg} ${t.text} flex flex-col md:flex-row font-sans`}>
-      <aside className={`hidden md:flex md:w-64 md:flex-col ${t.surface} border-r ${t.border} p-4 justify-between`}>
+      <aside className={`no-print hidden md:flex md:w-64 md:flex-col ${t.surface} border-r ${t.border} p-4 justify-between`}>
         <div>
           <div className="flex items-center gap-2.5 px-2 py-3 mb-5">
             <div className={`h-9 w-9 rounded-xl ${t.accentBg} flex items-center justify-center font-bold text-white`}>
@@ -695,7 +699,7 @@ export default function App() {
         </button>
       </aside>
 
-      <div className="flex-1 flex flex-col pb-24 md:pb-0 min-w-0">
+      <div className="no-print flex-1 flex flex-col pb-24 md:pb-0 min-w-0">
         <header className={`sticky top-0 z-20 ${t.surface} border-b ${t.border} px-4 py-3 flex items-center justify-between gap-2`}>
           <div className="flex items-center gap-2 min-w-0">
             <div className={`h-8 w-8 rounded-lg ${t.accentBg} flex items-center justify-center font-bold text-xs text-white shrink-0`}>
@@ -829,7 +833,6 @@ export default function App() {
         <main className="flex-1 p-4 md:p-6 max-w-4xl w-full mx-auto space-y-4">
           {activeTab === 'intake' && (
             <div className="space-y-4">
-              {/* Voice Privacy Consent */}
               <div className={`${t.surface} border ${t.border} p-4 rounded-2xl space-y-3`}>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className="text-sm font-bold flex items-center gap-2">
@@ -893,7 +896,6 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Feature Mode Selector: Existing Extractor vs New Hardcopy Physical Form Copilot */}
               <div
                 className={`${t.surface} border ${t.border} p-2 rounded-2xl grid grid-cols-1 sm:grid-cols-2 gap-2 transition ${
                   consentStatus !== 'accepted' ? 'opacity-45 pointer-events-none' : ''
@@ -930,9 +932,6 @@ export default function App() {
                 </button>
               </div>
 
-              {/* =============================================================== */}
-              {/* MODE 1 UI: DIRECT DOCUMENT-TO-FORM EXTRACTOR (EXISTING FEATURE) */}
-              {/* =============================================================== */}
               {intakeMode === 'doc_extract' && (
                 <div
                   className={`${t.surface} border ${t.border} p-4 md:p-5 rounded-2xl space-y-3 transition ${
@@ -985,6 +984,14 @@ export default function App() {
                     </label>
                   </div>
 
+                  <button
+                    type="button"
+                    onClick={() => setCvTargetMode('direct')}
+                    className={`w-full py-2.5 rounded-xl text-xs font-semibold text-white flex items-center justify-center gap-1.5 ${t.accentBg} ${t.accentHover}`}
+                  >
+                    <ScanLine className="w-4 h-4" /> Live CV Edge-Lock Scan (Auto-Crop)
+                  </button>
+
                   {lastDirectSource && !extractingDirect && (
                     <div className="text-[11px] text-emerald-500 font-medium">
                       ✓ Extracted {formFields.length} boxes from "{lastDirectSource}" — original file purged.
@@ -993,12 +1000,8 @@ export default function App() {
                 </div>
               )}
 
-              {/* =============================================================== */}
-              {/* MODE 2 UI: BLANK PHYSICAL FORM -> REQUIRED DOCS -> COPY-GUIDE   */}
-              {/* =============================================================== */}
               {intakeMode === 'hardcopy_copilot' && (
                 <>
-                  {/* Step 1: Scan Blank Physical Form */}
                   <div
                     className={`${t.surface} border ${t.border} p-4 md:p-5 rounded-2xl space-y-3 transition ${
                       consentStatus !== 'accepted' ? 'opacity-45 pointer-events-none' : ''
@@ -1039,7 +1042,14 @@ export default function App() {
                       </label>
                     </div>
 
-                    {/* Required Documents Checklist Detected From Physical Form */}
+                    <button
+                      type="button"
+                      onClick={() => setCvTargetMode('blank')}
+                      className={`w-full py-2.5 rounded-xl text-xs font-semibold text-white flex items-center justify-center gap-1.5 ${t.accentBg} ${t.accentHover}`}
+                    >
+                      <ScanLine className="w-4 h-4" /> Live CV Edge-Lock Scan (Blank Form)
+                    </button>
+
                     {requiredDocsList.length > 0 && (
                       <div className="p-3.5 rounded-xl border border-indigo-500/30 bg-indigo-500/10 space-y-2">
                         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1069,7 +1079,6 @@ export default function App() {
                     )}
                   </div>
 
-                  {/* Step 2: Upload/Snap Required Documents to Fill the Paper Form */}
                   {formFields.length > 0 && (
                     <div className={`${t.surface} border ${t.border} p-4 md:p-5 rounded-2xl space-y-3`}>
                       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1112,14 +1121,19 @@ export default function App() {
                           <input type="file" accept="image/*,.pdf" className="hidden" onChange={handleSupportingDocMerge} />
                         </label>
                       </div>
+
+                      <button
+                        type="button"
+                        onClick={() => setCvTargetMode('supporting')}
+                        className={`w-full py-2 rounded-xl text-xs font-semibold text-white flex items-center justify-center gap-1.5 bg-emerald-600 hover:bg-emerald-500`}
+                      >
+                        <ScanLine className="w-4 h-4" /> Live CV Edge-Lock Scan (Required Doc)
+                      </button>
                     </div>
                   )}
                 </>
               )}
 
-              {/* =============================================================== */}
-              {/* SHARED DYNAMIC FORM BOXES + HARDCOPY COPY-GUIDE VIEW            */}
-              {/* =============================================================== */}
               <div
                 className={`${t.surface} border ${t.border} p-4 md:p-5 rounded-2xl space-y-4 ${
                   consentStatus !== 'accepted' ? 'opacity-45 pointer-events-none' : ''
@@ -1140,16 +1154,35 @@ export default function App() {
                     )}
                   </div>
 
-                  {formFields.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <button
-                      onClick={() => setHardcopyView(!hardcopyView)}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition ${
-                        hardcopyView ? 'bg-emerald-600 text-white border-emerald-500' : `${t.accentSoft}`
-                      }`}
+                      type="button"
+                      onClick={() => setShowCustomModal(true)}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-semibold border ${t.border} ${t.surfaceAlt} flex items-center gap-1`}
                     >
-                      {hardcopyView ? 'Switch to Edit Boxes' : 'View Hardcopy Copy-Guide'}
+                      <Plus className="w-3.5 h-3.5" /> New Custom Form
                     </button>
-                  )}
+
+                    {formFields.length > 0 && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={readBackSummary}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-semibold border ${t.border} ${t.surfaceAlt} flex items-center gap-1`}
+                        >
+                          <Volume2 className="w-3.5 h-3.5" /> Read Back
+                        </button>
+                        <button
+                          onClick={() => setHardcopyView(!hardcopyView)}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition ${
+                            hardcopyView ? 'bg-emerald-600 text-white border-emerald-500' : `${t.accentSoft}`
+                          }`}
+                        >
+                          {hardcopyView ? 'Switch to Edit Boxes' : 'View Hardcopy Copy-Guide'}
+                        </button>
+                      </>
+                    )}
+                  </div>
                 </div>
 
                 {formFields.length > 0 && (
@@ -1172,7 +1205,6 @@ export default function App() {
                       : 'Take a photo or upload a document above to dynamically allocate form boxes—or add a custom field below.'}
                   </div>
                 ) : hardcopyView ? (
-                  /* Numbered Hardcopy Mirror View for Easy Writing onto Paper */
                   <div className={`rounded-xl border ${t.border} divide-y divide-slate-800 overflow-hidden`}>
                     {formFields.map((field, index) => {
                       const isEmpty = !field.value.trim();
@@ -1202,7 +1234,6 @@ export default function App() {
                     })}
                   </div>
                 ) : (
-                  /* Editable HITL Grid View */
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     {formFields.map((field, index) => {
                       const isFlagged = field.status === 'flagged' || !field.value.trim();
@@ -1265,7 +1296,6 @@ export default function App() {
                   </div>
                 )}
 
-                {/* Add Extra Field Box Bar */}
                 {!hardcopyView && (
                   <form onSubmit={handleAddCustomField} className="flex flex-col sm:flex-row gap-2 pt-1">
                     <input
@@ -1375,6 +1405,13 @@ export default function App() {
                             Edit / Fix Boxes
                           </button>
                           <button
+                            type="button"
+                            onClick={() => setPrintRecord(sub)}
+                            className={`px-2.5 py-1.5 rounded-lg border ${t.border} ${t.surface} text-xs font-medium flex items-center gap-1`}
+                          >
+                            <Printer className="w-3.5 h-3.5" /> Print / PDF
+                          </button>
+                          <button
                             onClick={() => deleteSubmission(sub.id)}
                             className={`p-1.5 rounded-lg border ${t.border} ${t.muted} hover:text-rose-500`}
                             title="Delete Record"
@@ -1417,7 +1454,103 @@ export default function App() {
         </main>
       </div>
 
-      <nav className={`md:hidden fixed bottom-3 inset-x-3 z-30 ${t.surface} border ${t.border} rounded-2xl shadow-2xl grid grid-cols-3 py-2 px-1`}>
+      {cvTargetMode && (
+        <LiveCvCamera
+          onClose={() => setCvTargetMode(null)}
+          onCapture={(file) => {
+            const syntheticEvent = { target: { files: [file], value: '' } };
+            const target = cvTargetMode;
+            setCvTargetMode(null);
+            if (target === 'direct') handleDirectDocumentScan(syntheticEvent, 'camera');
+            else if (target === 'blank') handleBlankFormScan(syntheticEvent);
+            else if (target === 'supporting') handleSupportingDocMerge(syntheticEvent);
+          }}
+        />
+      )}
+
+      {showCustomModal && (
+        <CustomFormModal
+          onClose={() => setShowCustomModal(false)}
+          onSaveTemplate={(rawTemplate) => {
+            setDetectedFormTitle(rawTemplate.name);
+            setFormFields(
+              rawTemplate.fields.map((f, idx) => ({
+                id: `tpl_${Date.now()}_${idx}`,
+                label: f.label,
+                value: f.initialValue || '',
+                status: f.initialValue ? 'verified' : 'flagged',
+                isSensitive: Boolean(f.isSensitiveId),
+                sourceDoc: 'Custom Template',
+              }))
+            );
+            setShowCustomModal(false);
+            recordAudit(`Created custom form template "${rawTemplate.name}" (${rawTemplate.fields.length} fields)`);
+          }}
+        />
+      )}
+
+      {printRecord && (
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4 print:static print:bg-white print:p-0">
+          <div className="bg-white text-slate-900 rounded-2xl max-w-xl w-full p-6 space-y-4 shadow-2xl print:shadow-none print:max-w-none">
+            <div className="flex items-start justify-between border-b border-slate-200 pb-3">
+              <div>
+                <h2 className="text-lg font-bold">{workspaceName} — Application Summary</h2>
+                <p className="text-xs text-slate-500">
+                  Record ID: {printRecord.id} • {printRecord.scheme_type}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPrintRecord(null)}
+                className="no-print p-1 rounded-lg text-slate-500 hover:text-slate-900"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              {(printRecord.form_payload?.fields || []).map((f, idx) => {
+                const shouldMask = Boolean(f.isSensitive && piiMasked && f.value?.length >= 4);
+                const val = shouldMask ? `XXXX-XXXX-${f.value.slice(-4)}` : f.value || '—';
+                return (
+                  <div key={f.id || idx} className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                    <div className="text-[10px] uppercase tracking-wide text-slate-500 font-semibold">
+                      Box {idx + 1}: {f.label}
+                    </div>
+                    <div className="font-semibold text-slate-900 mt-0.5">{val}</div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="text-xs border-t border-slate-200 pt-3 flex flex-wrap justify-between gap-2 text-slate-600">
+              <span>
+                Completion: <strong>{printRecord.filled_count}/{printRecord.total_fields}</strong>
+              </span>
+              <span>Consent: {printRecord.consent_language} • Zero Photos Stored</span>
+            </div>
+
+            <div className="no-print flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setPrintRecord(null)}
+                className="px-4 py-2 rounded-xl text-xs font-semibold border border-slate-300 text-slate-700"
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="px-4 py-2 rounded-xl text-xs font-semibold bg-indigo-600 text-white flex items-center gap-1.5"
+              >
+                <Printer className="w-4 h-4" /> Print / Save as PDF
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <nav className={`no-print md:hidden fixed bottom-3 inset-x-3 z-30 ${t.surface} border ${t.border} rounded-2xl shadow-2xl grid grid-cols-3 py-2 px-1`}>
         {navItems.map((item) => {
           const Icon = item.icon;
           const active = activeTab === item.id;
