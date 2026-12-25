@@ -5,3 +5,12 @@
     -webkit-tap-highlight-color: transparent;
   }
 }
+@media print {
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+}
