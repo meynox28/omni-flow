@@ -292,47 +292,107 @@ export default function App() {
     }
   };
 
+  const compressImageToBase64 = (file, maxWidth = 1280, quality = 0.75) => {
+    if (file.type === 'application/pdf') {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve({ data: reader.result.split(',')[1], mimeType: 'application/pdf' });
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+    }
+
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      const objectUrl = URL.createObjectURL(file);
+
+      img.onload = () => {
+        URL.revokeObjectURL(objectUrl);
+        let { width, height } = img;
+        if (width > maxWidth) {
+          height = Math.round((height * maxWidth) / width);
+          width = maxWidth;
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        canvas.getContext('2d').drawImage(img, 0, 0, width, height);
+
+        const dataUrl = canvas.toDataURL('image/jpeg', quality);
+        canvas.width = 0;
+        canvas.height = 0;
+        resolve({ data: dataUrl.split(',')[1], mimeType: 'image/jpeg' });
+      };
+
+      img.onerror = () => {
+        URL.revokeObjectURL(objectUrl);
+        const reader = new FileReader();
+        reader.onload = () => resolve({ data: reader.result.split(',')[1], mimeType: file.type || 'image/jpeg' });
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      };
+
+      img.src = objectUrl;
+    });
+  };
+
   const callGeminiJson = async (file, promptText, responseSchema) => {
     const activeKey = (geminiKey || '').trim();
     if (!activeKey || activeKey === 'YOUR_GEMINI_API_KEY') {
       throw new Error('Please add your Gemini API Key in Settings (Key icon at top right).');
     }
 
-    const base64Data = await new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(reader.result.split(',')[1]);
-      reader.onerror = reject;
-      reader.readAsDataURL(file);
+    const { data: base64Data, mimeType } = await compressImageToBase64(file);
+
+    const body = JSON.stringify({
+      contents: [
+        {
+          parts: [{ text: promptText }, { inline_data: { mime_type: mimeType, data: base64Data } }],
+        },
+      ],
+      generationConfig: {
+        response_mime_type: 'application/json',
+        response_schema: responseSchema,
+      },
     });
 
-    const mimeType = file.type || 'image/jpeg';
+    const models = ['gemini-3.8-flash', 'gemini-flash-latest'];
+    let lastError = null;
 
-    const response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${activeKey}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [
-            {
-              parts: [{ text: promptText }, { inline_data: { mime_type: mimeType, data: base64Data } }],
-            },
-          ],
-          generationConfig: {
-            response_mime_type: 'application/json',
-            response_schema: responseSchema,
-          },
-        }),
+    for (const model of models) {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${activeKey}`;
+
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        const response = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body,
+        });
+
+        if (response.ok) {
+          const result = await response.json();
+          const rawJson = result.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
+          return JSON.parse(rawJson);
+        }
+
+        const errBody = await response.json().catch(() => ({}));
+        const reason = errBody?.error?.message || `HTTP ${response.status}`;
+        lastError = new Error(`Gemini API Error (${response.status}): ${reason}`);
+
+        if (response.status === 503 || response.status === 429) {
+          if (attempt < 2) {
+            await new Promise((r) => setTimeout(r, attempt * 1500));
+            continue;
+          }
+          break;
+        }
+
+        if (response.status === 404) break;
+        throw lastError;
       }
-    );
-
-    if (!response.ok) {
-      throw new Error(`Gemini API Error (${response.status}). Verify your API key.`);
     }
 
-    const result = await response.json();
-    const rawJson = result.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
-    return JSON.parse(rawJson);
+    throw lastError || new Error('Gemini API is temporarily busy. Please try again.');
   };
 
   const handleDirectDocumentScan = async (e, captureType) => {
