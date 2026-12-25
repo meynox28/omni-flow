@@ -32,6 +32,8 @@ import {
   FileText,
   ScanLine,
   Printer,
+  Image as ImageIcon,
+  Download,
 } from 'lucide-react';
 
 const DEFAULT_SUPABASE_URL = 'https://lqtujjntgavgadnbgfyj.supabase.co';
@@ -157,6 +159,16 @@ export default function App() {
   const [mergedDocCount, setMergedDocCount] = useState(0);
   const [hardcopyView, setHardcopyView] = useState(false);
 
+  // In-memory only preview URL for Visual Filled Form Overlay (purged on reset/save/unmount)
+  const [blankFormPreviewUrl, setBlankFormPreviewUrl] = useState(null);
+  const [visualOverlayView, setVisualOverlayView] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      if (blankFormPreviewUrl) URL.revokeObjectURL(blankFormPreviewUrl);
+    };
+  }, [blankFormPreviewUrl]);
+
   const [submissions, setSubmissions] = useState(() => {
     try {
       return JSON.parse(localStorage.getItem('of_cached_subs') || '[]');
@@ -172,7 +184,7 @@ export default function App() {
     }
   });
   const [auditLogs, setAuditLogs] = useState([
-    { logged_at: 'Ready', actor: 'System', event: 'Dual-Mode Zero-Storage Form Engine & Live CV Scanner Active', status: 'Allowed' },
+    { logged_at: 'Ready', actor: 'System', event: 'Dual-Mode Zero-Storage Form Engine & Visual Form Overlay Active', status: 'Allowed' },
   ]);
 
   useEffect(() => {
@@ -265,12 +277,17 @@ export default function App() {
   };
 
   const resetActiveWorkspace = () => {
+    if (blankFormPreviewUrl) {
+      URL.revokeObjectURL(blankFormPreviewUrl);
+      setBlankFormPreviewUrl(null);
+    }
     setFormFields([]);
     setDetectedFormTitle('');
     setRequiredDocsList([]);
     setMergedDocCount(0);
     setLastDirectSource('');
     setHardcopyView(false);
+    setVisualOverlayView(false);
     setEditingSubmissionId(null);
   };
 
@@ -402,6 +419,7 @@ export default function App() {
     setExtractingDirect(true);
     setEditingSubmissionId(null);
     setHardcopyView(false);
+    setVisualOverlayView(false);
 
     try {
       const schema = {
@@ -467,6 +485,15 @@ export default function App() {
     setEditingSubmissionId(null);
     setMergedDocCount(0);
     setHardcopyView(false);
+    setVisualOverlayView(false);
+
+    // Keep temporary in-memory preview for images so the user can see the filled overlay
+    if (blankFormPreviewUrl) URL.revokeObjectURL(blankFormPreviewUrl);
+    if (file.type?.startsWith('image/')) {
+      setBlankFormPreviewUrl(URL.createObjectURL(file));
+    } else {
+      setBlankFormPreviewUrl(null);
+    }
 
     try {
       const schema = {
@@ -485,6 +512,10 @@ export default function App() {
                 label: { type: 'STRING' },
                 isSensitive: { type: 'BOOLEAN' },
                 prefilledValue: { type: 'STRING' },
+                box_2d: {
+                  type: 'ARRAY',
+                  items: { type: 'NUMBER' },
+                },
               },
               required: ['label', 'isSensitive'],
             },
@@ -497,8 +528,9 @@ export default function App() {
         'Analyze this photo of a blank physical paper application form. ' +
         '1) Identify the exact formTitle printed at the top. ' +
         '2) List every blank field label printed on this physical form in exact top-to-bottom order so a user can copy answers onto the hardcopy paper form later. ' +
-        '3) Determine which supporting documents the applicant must provide to fill out these fields (e.g., Government Photo ID, Income Certificate, Land Passbook, Bank Passbook, Marks Card). ' +
-        '4) If any field on the form already has handwriting or text filled in, include it in prefilledValue, otherwise leave prefilledValue empty.';
+        '3) For each field, include box_2d as [ymin, xmin, ymax, xmax] normalized from 0 to 1000 indicating the blank answer box/line where the user should write the value. ' +
+        '4) Determine which supporting documents the applicant must provide to fill out these fields (e.g., Government Photo ID, Income Certificate, Land Passbook, Bank Passbook, Marks Card). ' +
+        '5) If any field on the form already has handwriting or text filled in, include it in prefilledValue, otherwise leave prefilledValue empty.';
 
       const parsed = await callGeminiJson(file, prompt, schema);
       const title = parsed.formTitle || 'Physical Paper Form';
@@ -516,11 +548,12 @@ export default function App() {
           status: val ? 'verified' : 'flagged',
           isSensitive: Boolean(f.isSensitive),
           sourceDoc: val ? 'Already on Paper Form' : '',
+          box_2d: Array.isArray(f.box_2d) && f.box_2d.length === 4 ? f.box_2d : null,
         };
       });
 
       setFormFields(allocatedBoxes);
-      recordAudit(`Scanned blank physical form "${title}" (${allocatedBoxes.length} boxes; photo purged)`);
+      recordAudit(`Scanned blank physical form "${title}" (${allocatedBoxes.length} boxes; temp RAM preview only)`);
 
       if (reqDocs.length > 0) {
         speakText(`Form detected: ${title}. Required documents: ${reqDocs.join(', ')}.`);
@@ -595,6 +628,45 @@ export default function App() {
     }
   };
 
+  const downloadVisualOverlay = () => {
+    if (!blankFormPreviewUrl) return;
+    const img = new Image();
+    img.onload = () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = img.naturalWidth;
+      canvas.height = img.naturalHeight;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(img, 0, 0);
+
+      formFields.forEach((field) => {
+        if (!field.box_2d || !field.value.trim()) return;
+        const [ymin, xmin, ymax, xmax] = field.box_2d;
+        const x = (xmin / 1000) * canvas.width;
+        const y = (ymin / 1000) * canvas.height;
+        const h = Math.max(20, ((ymax - ymin) / 1000) * canvas.height);
+
+        const shouldMask = Boolean(field.isSensitive && piiMasked && field.value.length >= 4);
+        const text = shouldMask ? `XXXX-XXXX-${field.value.slice(-4)}` : field.value;
+
+        const fontSize = Math.max(14, Math.min(34, h * 0.65));
+        ctx.font = `bold ${fontSize}px sans-serif`;
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+        const metrics = ctx.measureText(text);
+        ctx.fillRect(x, y + (h - fontSize) / 2 - 2, metrics.width + 8, fontSize + 6);
+        ctx.fillStyle = '#0f172a';
+        ctx.fillText(text, x + 4, y + (h + fontSize) / 2 - 2);
+      });
+
+      const link = document.createElement('a');
+      link.download = `${(detectedFormTitle || 'filled_form').replace(/\s+/g, '_')}_guide.jpg`;
+      link.href = canvas.toDataURL('image/jpeg', 0.9);
+      link.click();
+      canvas.width = 0;
+      canvas.height = 0;
+    };
+    img.src = blankFormPreviewUrl;
+  };
+
   const updateFieldValue = (id, newVal) => {
     setFormFields((prev) =>
       prev.map((f) => (f.id === id ? { ...f, value: newVal, status: newVal.trim() ? 'verified' : 'flagged' } : f))
@@ -628,6 +700,7 @@ export default function App() {
         status: newFieldValue.trim() ? 'verified' : 'flagged',
         isSensitive,
         sourceDoc: newFieldValue.trim() ? 'Manual Entry' : '',
+        box_2d: null,
       },
     ]);
     if (!detectedFormTitle) setDetectedFormTitle('Assisted Citizen Form');
@@ -675,7 +748,7 @@ export default function App() {
       } else {
         setOfflineQueue((prev) => [...prev.filter((x) => x.id !== subId), record]);
       }
-      recordAudit(`Updated form ${subId} (${verifiedCount}/${formFields.length} verified)`);
+      recordAudit(`Updated form ${subId} (${verifiedCount}/${formFields.length} verified; 0 photos stored)`);
     } else {
       setSubmissions((prev) => [record, ...prev]);
       if (supabase) {
@@ -692,6 +765,7 @@ export default function App() {
   };
 
   const openSavedRecord = (sub, openInHardcopyMode = false) => {
+    resetActiveWorkspace();
     setConsentStatus('accepted');
     setEditingSubmissionId(sub.id);
     setDetectedFormTitle(sub.scheme_type || 'Saved Form');
@@ -716,6 +790,8 @@ export default function App() {
     { id: 'hitl', label: `2. HITL Queue (${pendingHitlCount})`, icon: UserCog },
     { id: 'privacy', label: '3. Privacy Log', icon: ShieldCheck },
   ];
+
+  const hasOverlayBoxes = Boolean(blankFormPreviewUrl && formFields.some((f) => f.box_2d));
 
   return (
     <div className={`min-h-screen ${t.bg} ${t.text} flex flex-col md:flex-row font-sans`}>
@@ -987,7 +1063,7 @@ export default function App() {
                   <FileScan className="w-4 h-4 mt-0.5 shrink-0" />
                   <div>
                     <div className="text-xs font-bold">Mode 2: Hardcopy Physical Form Copilot</div>
-                    <div className="text-[11px] opacity-80">Scan blank paper form → see needed docs → fill & copy to hardcopy</div>
+                    <div className="text-[11px] opacity-80">Scan blank paper form → see needed docs → fill & overlay on form</div>
                   </div>
                 </button>
               </div>
@@ -1203,13 +1279,15 @@ export default function App() {
                   <div>
                     <h2 className="text-sm md:text-base font-bold flex items-center gap-2">
                       <ClipboardCheck className={`w-5 h-5 ${t.accentText}`} />
-                      {hardcopyView
+                      {visualOverlayView
+                        ? `Visual Filled Form: ${detectedFormTitle}`
+                        : hardcopyView
                         ? `Hardcopy Copy-Guide: ${detectedFormTitle}`
                         : editingSubmissionId
                         ? `Editing ${editingSubmissionId} (HITL)`
                         : 'Form Fields & Hardcopy Copy-Guide'}
                     </h2>
-                    {detectedFormTitle && !hardcopyView && (
+                    {detectedFormTitle && !hardcopyView && !visualOverlayView && (
                       <div className={`text-[11px] ${t.muted} mt-0.5`}>Form: {detectedFormTitle}</div>
                     )}
                   </div>
@@ -1232,8 +1310,30 @@ export default function App() {
                         >
                           <Volume2 className="w-3.5 h-3.5" /> Read Back
                         </button>
+
+                        {hasOverlayBoxes && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setVisualOverlayView(!visualOverlayView);
+                              setHardcopyView(false);
+                            }}
+                            className={`px-3 py-1.5 rounded-xl text-xs font-semibold border flex items-center gap-1 transition ${
+                              visualOverlayView
+                                ? 'bg-indigo-600 text-white border-indigo-500'
+                                : `${t.accentSoft}`
+                            }`}
+                          >
+                            <ImageIcon className="w-3.5 h-3.5" />
+                            {visualOverlayView ? 'Back to Edit Boxes' : 'Visual Filled Form'}
+                          </button>
+                        )}
+
                         <button
-                          onClick={() => setHardcopyView(!hardcopyView)}
+                          onClick={() => {
+                            setHardcopyView(!hardcopyView);
+                            setVisualOverlayView(false);
+                          }}
                           className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition ${
                             hardcopyView ? 'bg-emerald-600 text-white border-emerald-500' : `${t.accentSoft}`
                           }`}
@@ -1263,6 +1363,49 @@ export default function App() {
                     {intakeMode === 'hardcopy_copilot'
                       ? 'Scan a blank physical paper form in Step 1 above to detect its boxes and required documents.'
                       : 'Take a photo or upload a document above to dynamically allocate form boxes—or add a custom field below.'}
+                  </div>
+                ) : visualOverlayView && blankFormPreviewUrl ? (
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className={t.muted}>
+                        Answers are overlaid in temporary RAM only — image is discarded when you save or close.
+                      </span>
+                      <button
+                        type="button"
+                        onClick={downloadVisualOverlay}
+                        className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white flex items-center gap-1.5"
+                      >
+                        <Download className="w-3.5 h-3.5" /> Download Visual Guide
+                      </button>
+                    </div>
+                    <div className="relative w-full rounded-xl overflow-hidden border border-slate-700 bg-white">
+                      <img
+                        src={blankFormPreviewUrl}
+                        alt="Filled Form Preview"
+                        className="w-full h-auto block select-none"
+                      />
+                      {formFields.map((field) => {
+                        if (!field.box_2d || !field.value.trim()) return null;
+                        const [ymin, xmin, ymax, xmax] = field.box_2d;
+                        const shouldMask = Boolean(field.isSensitive && piiMasked && field.value.length >= 4);
+                        const displayVal = shouldMask ? `XXXX-XXXX-${field.value.slice(-4)}` : field.value;
+                        return (
+                          <div
+                            key={field.id}
+                            title={`${field.label}: ${displayVal}`}
+                            style={{
+                              top: `${ymin / 10}%`,
+                              left: `${xmin / 10}%`,
+                              width: `${Math.max(8, (xmax - xmin) / 10)}%`,
+                              minHeight: `${Math.max(2.2, (ymax - ymin) / 10)}%`,
+                            }}
+                            className="absolute flex items-center px-1 rounded bg-white/85 text-slate-900 font-bold text-[10px] sm:text-xs shadow-sm border border-indigo-500/40 leading-tight break-words"
+                          >
+                            {displayVal}
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
                 ) : hardcopyView ? (
                   <div className={`rounded-xl border ${t.border} divide-y divide-slate-800 overflow-hidden`}>
@@ -1356,7 +1499,7 @@ export default function App() {
                   </div>
                 )}
 
-                {!hardcopyView && (
+                {!hardcopyView && !visualOverlayView && (
                   <form onSubmit={handleAddCustomField} className="flex flex-col sm:flex-row gap-2 pt-1">
                     <input
                       type="text"
@@ -1541,6 +1684,7 @@ export default function App() {
                 status: f.initialValue ? 'verified' : 'flagged',
                 isSensitive: Boolean(f.isSensitiveId),
                 sourceDoc: 'Custom Template',
+                box_2d: null,
               }))
             );
             setShowCustomModal(false);
