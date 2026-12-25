@@ -572,6 +572,13 @@ export default function App() {
 
     setScanningSupportingDoc(true);
 
+    const normalizeLabel = (str) =>
+      (str || '')
+        .toLowerCase()
+        .replace(/[^a-z0-9\s]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+
     try {
       const targetLabels = formFields.map((f) => f.label);
       const schema = {
@@ -595,20 +602,29 @@ export default function App() {
       };
 
       const prompt =
-        `Extract details from this supporting document and map them ONLY to these exact physical form fields: ${JSON.stringify(targetLabels)}. ` +
-        'For each matching field where the document provides clear information, return formLabel (matching the exact label from the list), extractedValue, and uncertain (true if blurry or partially unreadable). ' +
+        `Extract details from this supporting document and map them to these form fields: ${JSON.stringify(targetLabels)}. ` +
+        'For each matching field where the document provides clear information, copy the EXACT string from the list as formLabel, ' +
+        'provide the extractedValue, and set uncertain to true if blurry or partially unreadable. ' +
         'Do not invent values for fields not present in this document.';
 
       const parsed = await callGeminiJson(file, prompt, schema);
+      console.log('Supporting doc merge response:', parsed);
+
       const docType = parsed.documentType || file.name || 'Supporting Document';
       const matches = parsed.matchedFields || [];
+      let filledCount = 0;
 
       setFormFields((prev) =>
         prev.map((field) => {
-          const hit = matches.find(
-            (m) => m.formLabel?.trim().toLowerCase() === field.label.trim().toLowerCase() && m.extractedValue?.trim()
-          );
+          const fieldNorm = normalizeLabel(field.label);
+          const hit = matches.find((m) => {
+            if (!m.extractedValue?.trim()) return false;
+            const mNorm = normalizeLabel(m.formLabel);
+            if (!mNorm || !fieldNorm) return false;
+            return mNorm === fieldNorm || mNorm.includes(fieldNorm) || fieldNorm.includes(mNorm);
+          });
           if (!hit) return field;
+          filledCount += 1;
           return {
             ...field,
             value: hit.extractedValue.trim(),
@@ -619,7 +635,13 @@ export default function App() {
       );
 
       setMergedDocCount((c) => c + 1);
-      recordAudit(`Merged details from "${docType}" into physical form boxes & purged photo`);
+      recordAudit(`Merged ${filledCount} field(s) from "${docType}" into physical form boxes & purged photo`);
+
+      if (filledCount === 0) {
+        alert(
+          `Read "${docType}", but 0 fields matched the form boxes. Open Console (F12) to inspect "Supporting doc merge response".`
+        );
+      }
     } catch (err) {
       alert(err.message || 'Could not extract details from supporting document.');
     } finally {
