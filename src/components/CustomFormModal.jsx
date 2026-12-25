@@ -1,8 +1,5 @@
 import React, { useState } from 'react';
-import htm from 'htm';
 import { X, Plus, Trash2, FilePlus2 } from 'lucide-react';
-
-const html = htm.bind(React.createElement);
 
 export default function CustomFormModal({ initialFields, onClose, onSaveTemplate }) {
   const [formName, setFormName] = useState(initialFields ? 'Scanned Custom Form' : '');
@@ -65,18 +62,18 @@ export default function CustomFormModal({ initialFields, onClose, onSaveTemplate
     });
   };
 
-  return html`
+  return (
     <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
       <form
-        onSubmit=${handleSubmit}
+        onSubmit={handleSubmit}
         className="bg-slate-900 border border-slate-800 rounded-2xl max-w-lg w-full p-5 space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto"
       >
         <div className="flex items-center justify-between">
           <h3 className="font-bold text-base flex items-center gap-2 text-slate-100">
-            <${FilePlus2} className="w-4 h-4 text-indigo-400" /> Create Custom Form Template
+            <FilePlus2 className="w-4 h-4 text-indigo-400" /> Create Custom Form Template
           </h3>
-          <button type="button" onClick=${onClose} className="p-1 rounded-lg text-slate-400 hover:text-white">
-            <${X} className="w-4 h-4" />
+          <button type="button" onClick={onClose} className="p-1 rounded-lg text-slate-400 hover:text-white">
+            <X className="w-4 h-4" />
           </button>
         </div>
 
@@ -85,8 +82,8 @@ export default function CustomFormModal({ initialFields, onClose, onSaveTemplate
           <input
             type="text"
             required
-            value=${formName}
-            onChange=${(e) => setFormName(e.target.value)}
+            value={formName}
+            onChange={(e) => setFormName(e.target.value)}
             placeholder="e.g., Ration Card / Housing Subsidy Form"
             className="w-full px-3 py-2 rounded-lg border border-slate-800 bg-slate-950 text-slate-100 focus:outline-none focus:border-indigo-500"
           />
@@ -94,60 +91,60 @@ export default function CustomFormModal({ initialFields, onClose, onSaveTemplate
 
         <div className="space-y-2">
           <div className="flex items-center justify-between text-xs">
-            <span className="font-semibold text-slate-300">Form Fields (${fields.length})</span>
+            <span className="font-semibold text-slate-300">Form Fields ({fields.length})</span>
             <button
               type="button"
-              onClick=${addField}
+              onClick={addField}
               className="px-2.5 py-1 rounded-lg bg-indigo-500/15 border border-indigo-500/30 text-indigo-300 font-semibold flex items-center gap-1"
             >
-              <${Plus} className="w-3.5 h-3.5" /> Add Field
+              <Plus className="w-3.5 h-3.5" /> Add Field
             </button>
           </div>
 
           <div className="space-y-2">
-            ${fields.map(
-              (field, idx) => html`
-                <div key=${idx} className="p-2.5 rounded-xl border border-slate-800 bg-slate-950/80 flex flex-wrap items-center gap-2 text-xs">
+            {fields.map((field, idx) => (
+              <div
+                key={idx}
+                className="p-2.5 rounded-xl border border-slate-800 bg-slate-950/80 flex flex-wrap items-center gap-2 text-xs"
+              >
+                <input
+                  type="text"
+                  required
+                  value={field.label}
+                  onChange={(e) => updateField(idx, { label: e.target.value })}
+                  placeholder="Field label (e.g., Ration Card No.)"
+                  className="flex-1 min-w-[150px] px-2.5 py-1.5 rounded-lg border border-slate-800 bg-slate-900 text-slate-100"
+                />
+                <select
+                  value={field.type}
+                  onChange={(e) => updateField(idx, { type: e.target.value })}
+                  className="px-2 py-1.5 rounded-lg border border-slate-800 bg-slate-900 text-slate-200"
+                >
+                  <option value="text">Text</option>
+                  <option value="number">Numeric</option>
+                  <option value="mobile">10-Digit Mobile</option>
+                </select>
+                <label className="flex items-center gap-1 text-[11px] text-slate-400 cursor-pointer">
                   <input
-                    type="text"
-                    required
-                    value=${field.label}
-                    onChange=${(e) => updateField(idx, { label: e.target.value })}
-                    placeholder="Field label (e.g., Ration Card No.)"
-                    className="flex-1 min-w-[150px] px-2.5 py-1.5 rounded-lg border border-slate-800 bg-slate-900 text-slate-100"
+                    type="checkbox"
+                    checked={Boolean(field.isSensitiveId)}
+                    onChange={(e) => updateField(idx, { isSensitiveId: e.target.checked })}
+                    className="accent-indigo-500"
                   />
-                  <select
-                    value=${field.type}
-                    onChange=${(e) => updateField(idx, { type: e.target.value })}
-                    className="px-2 py-1.5 rounded-lg border border-slate-800 bg-slate-900 text-slate-200"
+                  12-Digit ID
+                </label>
+                {fields.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => removeField(idx)}
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-rose-400"
+                    title="Remove Field"
                   >
-                    <option value="text">Text</option>
-                    <option value="number">Numeric</option>
-                    <option value="mobile">10-Digit Mobile</option>
-                  </select>
-                  <label className="flex items-center gap-1 text-[11px] text-slate-400 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked=${Boolean(field.isSensitiveId)}
-                      onChange=${(e) => updateField(idx, { isSensitiveId: e.target.checked })}
-                      className="accent-indigo-500"
-                    />
-                    12-Digit ID
-                  </label>
-                  ${fields.length > 1 &&
-                  html`
-                    <button
-                      type="button"
-                      onClick=${() => removeField(idx)}
-                      className="p-1.5 rounded-lg text-slate-400 hover:text-rose-400"
-                      title="Remove Field"
-                    >
-                      <${Trash2} className="w-3.5 h-3.5" />
-                    </button>
-                  `}
-                </div>
-              `
-            )}
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            ))}
           </div>
         </div>
 
@@ -159,5 +156,5 @@ export default function CustomFormModal({ initialFields, onClose, onSaveTemplate
         </button>
       </form>
     </div>
-  `;
+  );
 }
